@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-firefox/
+.venv/
+__pycache__/
+.pytest_cache/
+data/
+*.onnx
+!extension/public/models/name_net.onnx
+.env
+.DS_Store
+datasets/
+*.zip
+ml/pii/data/
+ml/pii/out/
