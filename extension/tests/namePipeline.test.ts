@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { clearNameCache } from "../src/sanitizer/nameCache";
-import { collectSnapshotWithNameNet } from "../src/sanitizer/namePipeline";
+import { collectSnapshotWithNameNet, collectUnprimedStrings } from "../src/sanitizer/namePipeline";
 import {
   disposeNameModelSession,
   NameModelError,
@@ -101,6 +101,19 @@ describe("NameNet + DOM Sanitizer Integration", () => {
     await collectSnapshotWithNameNet({}, { modelSource: modelBytes });
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
+  });
+
+  it("records eligible 2-3 character candidate strings for NameNet without skipping them", async () => {
+    document.body.innerHTML = `<p>Om</p><p>Raj</p><p>x</p>`;
+    const { uncachedStrings } = collectUnprimedStrings();
+    expect(uncachedStrings).toContain("Om");
+    expect(uncachedStrings).toContain("Raj");
+    // 1-char strings are still skipped
+    expect(uncachedStrings).not.toContain("x");
+
+    // Verify actual NameNet inference runs cleanly on 2-3 char strings without error
+    const { snapshot } = await collectSnapshotWithNameNet({}, { modelSource: modelBytes });
+    expect(snapshot.stats.complete).toBe(true);
   });
 
   it("fails closed when NameNet model fails to load (never silently disables NER)", async () => {

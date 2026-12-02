@@ -1,86 +1,78 @@
-# AETHERA Agent — On-device Visual Perception for Lightweight Browser Agents
+# AETHERA AI — Privacy-First Natural-Language Browser & Windows Agent
 
 **Problem Statement ID:** SIH 2026 — PS 26171  
-**Phase Status:** Phase 1 Complete (Real Browser-Side NameNet ONNX Inference + DOM Privacy Pipeline)
+**Status:** Phase 1 (NameNet ONNX) + Phase 2 (UltraFace Face Blurring) + Stage 1/2 (Offline Voice & Closed-Loop Browser/Desktop Agent)
 
 ---
 
-## Architecture Overview (Phase 1)
+## Architecture Overview
 
 ```text
-[Active Web Page (DOM + Shadow DOM)]
+[Voice (Whisper.cpp Native Host) / Text Input in Side Panel]
         │
-        ▼ (Pass 1: COLLECT_STRINGS via content.js — 15.2 KB)
-[Content Script: withRecording(() => collectSnapshot())]
-        │  (Only unique, uncached candidate strings)
         ▼
-[Background Service Worker: nameModelRunner.ts]
-        │  • onnxruntime-web (WASM, single-threaded for MV3 compatibility)
-        │  • Model: extension/public/models/name_net.onnx (4.25 MB)
-        │  • Fail-closed: errors abort preview, never release unredacted data
-        ▼ (Pass 2: PRIME_NAMES -> SNAPSHOT)
-[DOM Sanitizer + OffscreenCanvas Masker]
-        │  • Masks regex PII (Aadhaar, PAN, Email, Phone, Cards, Creds, Geo)
-        │  • Masks ML-detected person names ([NAME] + bounding rects)
+[Stage 1 Fast Offline Planner + Closed-Loop TaskEngine (taskEngine.ts)]
+        ├── Simple/Direct/Hinglish Intents -> Typed Actions (NAVIGATE, TYPE_INTO, CLICK_TARGET, MEDIA_CONTROL, SCROLL, PRESS)
+        └── Complex / Multi-Step / Desktop / Page Summary -> Local Desktop Agent (127.0.0.1:8765)
+                ├── Local NLU: Qwen/Qwen2.5-0.5B-Instruct (Transformers/PyTorch, offline once cached)
+                ├── Windows UIA Observer & Executor (uiautomation + win32gui + RapidOCR)
+                └── Authenticated via per-install bearer token & strict origin allowlist
+        │
         ▼
-[Side Panel UI (React 18)] -> Redacted PNG + Sanitized Layout Snapshot
+[Content Script (content.js) + Background Service Worker]
+        ├── ScreenObserver: PII-redacted DOM, media playback, search results, WhatsApp compose state
+        ├── NameNet (name_net.onnx) + UltraFace (ultraface-rfb-320.onnx) fail-closed privacy pipeline
+        └── Condition-based post-action verification & bounded scroll-retry recovery
 ```
 
 ---
 
-## ONNX Model & WASM Configuration
+## Installation & Setup (Windows)
 
-- **Model Location:** `extension/public/models/name_net.onnx` (4,460,118 bytes / 4.25 MB)
-- **Generated From:** `ml/pii/train.py` -> `ml/pii/export_onnx.py`
-- **Tensor Contract:**
-  - Inputs: `ids` (`int64`, `[1, T, 20]`), `shapes` (`int64`, `[1, T]`)
-  - Output: `logits` (`float32`, `[1, T, 2]`)
-- **WASM Runtime Files:** Copied automatically by `extension/build.mjs` from `node_modules/onnxruntime-web/dist/` to `dist/ort/` (Chrome) and `dist-firefox/ort/` (Firefox).
-- **MV3 CSP & Resources (`extension/public/manifest.json`):**
-  - `content_security_policy.extension_pages`: `script-src 'self' 'wasm-unsafe-eval'; object-src 'self';`
-  - `web_accessible_resources`: `models/*`, `ort/*`
+### 1. Load Browser Extension (Chrome / Edge / Firefox)
+1. Build or use the prebuilt `extension/dist` (Chrome/Edge) or `extension/dist-firefox` (Firefox).
+2. In Chrome/Edge: open `chrome://extensions/`, enable **Developer mode**, click **Load unpacked**, and select `extension\dist`.
 
----
-
-## Setup, Build & Test Commands
-
-### 1. Train & Export NameNet ONNX (Optional — already bundled in `extension/public/models/`)
+### 2. Offline Voice Host (Whisper.cpp, Strict Offline Mode)
 ```powershell
-cd ml/pii
-python gen_data.py --n-train 10000 --n-val 1000 --n-test 500
-python train.py --epochs 8 --bs 64
-python export_onnx.py
-Copy-Item out/name_net.onnx ../../extension/public/models/name_net.onnx -Force
+cd native-host
+.\setup_model.ps1
+.\register_host.ps1
 ```
 
-### 2. Install & Build Extension
+### 3. Windows Desktop Agent & Local NLU Model
+```powershell
+cd desktop-agent
+.\setup_desktop_agent.ps1
+```
+- **Start Desktop Agent:** Double-click `desktop-agent\start_desktop_agent.bat` (or run `python desktop-agent\server.py`).
+- **Stop Desktop Agent:** Press `Ctrl+C` in the terminal window.
+
+### 4. Optional Cloud Mode (Gemini AI)
+Gemini is **not required**. If you want optional cloud fallback, open **Gemini AI Settings** in the AETHERA Side Panel and save your personal API key (`chrome.storage.local`).
+
+---
+
+## Build & Test Commands
+
 ```powershell
 cd extension
-npm.cmd install
+npm.cmd ci
 npm.cmd run typecheck
 npm.cmd run build            # Chrome -> extension/dist/
 npm.cmd run build:firefox    # Firefox -> extension/dist-firefox/
-```
+npm.cmd test                 # 23 Vitest files, 178 passed | 2 todo
 
-### 3. Run Tests
-```powershell
-# Extension Vitest suite (14 files, 125 passed, 2 pre-existing todo)
-cd extension
-npm.cmd test
-
-# Python tests (14 passed)
 cd ..
-python -m pytest ml/pii/test_common.py tools/datagen/test_labels.py
+python -m pytest desktop-agent/test_security.py -v          # 4 passed
+python -m pytest -s native-host/test_voice_host.py -v       # 2 passed
+python desktop-agent/test_e2e_browser.py                    # Real Chromium Playwright E2E
+python desktop-agent/test_desktop_agent.py                  # Real Windows UIA / Downloads / NLU
 ```
-
-### 4. Load in Browser
-- **Chrome:** `chrome://extensions/` -> Enable **Developer mode** -> **Load unpacked** -> select `extension/dist`.
-- **Firefox:** `about:debugging#/runtime/this-firefox` -> **Load Temporary Add-on** -> select `extension/dist-firefox/manifest.json`.
 
 ---
 
-## Known Limitations & Troubleshooting (Phase 1)
-
-- **Scope:** Phase 1 implements real on-device `NameNet` ONNX inference and DOM pipeline integration. Face detection (Phase 2) and VLM/LLM backend integration (Phase 3+) are scheduled for subsequent phases.
-- **WASM Loading Failure:** If you see `Failed to initialize NameNet ONNX session`, verify `dist/ort/ort-wasm-simd-threaded.wasm`, `dist/ort/ort-wasm-simd-threaded.mjs`, and `dist/models/name_net.onnx` exist and reload the extension in `chrome://extensions/`.
-- **Single-Threaded WASM:** `ort.env.wasm.numThreads = 1` is enforced so MV3 service workers do not require `SharedArrayBuffer` / `Cross-Origin-Opener-Policy` headers.
+## Documentation
+- [`docs/PHASE1_AUDIT_REPORT.md`](docs/PHASE1_AUDIT_REPORT.md)
+- [`docs/PHASE2_FACE_DETECTION_REPORT.md`](docs/PHASE2_FACE_DETECTION_REPORT.md)
+- [`docs/PHASE3_GEMINI_REPORT.md`](docs/PHASE3_GEMINI_REPORT.md)

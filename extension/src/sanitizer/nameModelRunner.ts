@@ -27,8 +27,32 @@ export interface NameModelStats {
   loadTimeMs: number | null;
 }
 
-const DEFAULT_THRESHOLD = 0.5;
+const DEFAULT_THRESHOLD = 0.72;
 const MIN_TEXT_LEN = 2;
+
+const UI_NON_NAME_WORDS = new Set([
+  "webcam", "camera", "testing", "area", "driver", "drivers", "review", "reviews", "download",
+  "downloads", "wide", "vision", "laptop", "integrated", "please", "wait", "device", "type",
+  "name", "stop", "take", "photo", "rate", "your", "good", "none", "color", "fps", "video",
+  "rgb", "hd", "leave", "forget", "completed", "successfully", "results", "displayed",
+  "information", "table", "alert", "alerts", "altitude", "battery", "solar", "thermal",
+  "telemetry", "status", "overview", "summary", "report", "history", "settings", "profile",
+  "account", "dashboard", "console", "network", "signal", "antenna", "receiver", "orbit",
+  "launch", "mission", "control", "station", "ground", "command", "uplink", "downlink",
+  "export", "import", "filter", "search", "select", "confirm", "cancel", "submit",
+  "acknowledge", "male", "female", "other", "sports", "reading", "music", "practice", "form",
+  "elements", "forms", "widgets", "interactions", "subjects", "hobbies", "picture", "address",
+  "state", "city", "email", "mobile", "gender", "date", "birth", "headphones", "read",
+]);
+
+function isUiNonNameSpan(text: string, start: number, end: number): boolean {
+  const words = text
+    .slice(start, end)
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return words.length > 0 && words.every((w) => UI_NON_NAME_WORDS.has(w));
+}
 
 let session: ort.InferenceSession | null = null;
 let initPromise: Promise<ort.InferenceSession> | null = null;
@@ -193,7 +217,9 @@ export async function predictNames(
     probs[t] = pName(data[t * 2], data[t * 2 + 1]);
   }
 
-  return decodeNames(tokens, probs, config.threshold ?? DEFAULT_THRESHOLD);
+  return decodeNames(tokens, probs, config.threshold ?? DEFAULT_THRESHOLD).filter(
+    (m) => !isUiNonNameSpan(text, m.start, m.end)
+  );
 }
 
 /** Runs NameNet inference over unique strings, returning a Map of string -> detected NAME spans. */

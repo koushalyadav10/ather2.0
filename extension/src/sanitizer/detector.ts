@@ -47,23 +47,25 @@ function mergeMatches(raw: PIIMatch[]): PIIMatch[] {
 }
 
 export function detectPII(text: string, opts: DetectOptions = {}): PIIMatch[] {
-  if (!text || text.length < 4) return [];
+  if (!text || text.length < 2) return [];
   const min = opts.minConfidence ?? 0.5;
   const raw: PIIMatch[] = [];
 
-  for (const rule of RULES) {
-    if (rule.confidence < min) continue;
-    for (const m of text.matchAll(rule.regex)) {
-      let start = m.index ?? 0;
-      let value = m[0];
-      if (rule.group !== undefined) {
-        const span = m.indices?.[rule.group];
-        if (!span) continue;
-        start = span[0];
-        value = text.slice(span[0], span[1]);
+  if (text.length >= 4) {
+    for (const rule of RULES) {
+      if (rule.confidence < min) continue;
+      for (const m of text.matchAll(rule.regex)) {
+        let start = m.index ?? 0;
+        let value = m[0];
+        if (rule.group !== undefined) {
+          const span = m.indices?.[rule.group];
+          if (!span) continue;
+          start = span[0];
+          value = text.slice(span[0], span[1]);
+        }
+        if (rule.validate && !rule.validate(value)) continue;
+        raw.push({ type: rule.type, start, end: start + value.length, confidence: rule.confidence });
       }
-      if (rule.validate && !rule.validate(value)) continue;
-      raw.push({ type: rule.type, start, end: start + value.length, confidence: rule.confidence });
     }
   }
 

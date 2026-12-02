@@ -28,7 +28,7 @@ export const DEFAULT_OPTIONS: SanitizerOptions = {
 const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "META", "LINK"]);
 const OPAQUE_TAGS = new Set(["IFRAME", "FRAME", "OBJECT", "EMBED"]);
 const INTERACTIVE_SEL =
-  "a[href],button,summary,[role=button],[role=link],[role=checkbox],[role=menuitem],[role=tab],[onclick]";
+  "a[href],button,summary,label[for],[role=button],[role=link],[role=checkbox],[role=radio],[role=menuitem],[role=tab],[onclick]";
 const STRONG_SENSITIVE = /pass(?:word|wd|code)|pwd|secret|api[-_ ]?key|aadhaar|aadhar|card[-_ ]?num|cvv|cvc/i;
 const SHORT_SENSITIVE = /(?:^|[^a-z])(?:pan|otp|ssn|pin)(?:[^a-z]|$)/i;
 const NON_TEXT_INPUT = new Set(["button", "submit", "reset", "checkbox", "radio", "range", "color", "image", "file"]);
@@ -111,6 +111,23 @@ function safeText(ctx: Ctx, raw: string): { text: string; count: number } {
   const collapsed = raw.replace(/\s+/g, " ").trim().slice(0, 2000);
   const red = redactText(collapsed); // redact BEFORE truncating so no token is cut in half
   return { text: red.text.slice(0, ctx.o.maxTextLen), count: red.matches.length };
+}
+
+function findRowLabel(el: Element): string {
+  const row = el.closest(".row, .form-group, tr");
+  if (!row) return "";
+  const lbl = row.querySelector("label, th");
+  return lbl?.textContent?.trim() ?? "";
+}
+
+function getAriaLabelledByText(el: Element): string {
+  const ids = el.getAttribute("aria-labelledby")?.trim();
+  if (!ids) return "";
+  return ids
+    .split(/\s+/)
+    .map((id) => el.ownerDocument?.getElementById(id)?.textContent?.trim() ?? "")
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** Field-name / attribute heuristics for sensitive inputs. */
@@ -276,7 +293,18 @@ function handleElement(el: Element, ctx: Ctx): "descend" | "skip" {
     if (visible) {
       if (shouldMask) addMask(ctx, rect);
       const assoc = (el as HTMLInputElement).labels?.[0]?.textContent ?? "";
-      const label = el.getAttribute("aria-label") || assoc || el.getAttribute("placeholder") || el.getAttribute("title") || "";
+      const rawPlaceholder = el.getAttribute("placeholder") || "";
+      const safePh = safeText(ctx, rawPlaceholder);
+      const usablePlaceholder = safePh.count === 0 ? rawPlaceholder : "";
+      const rowLbl = findRowLabel(el);
+      const label =
+        el.getAttribute("aria-label") ||
+        getAriaLabelledByText(el) ||
+        assoc ||
+        usablePlaceholder ||
+        rowLbl ||
+        el.getAttribute("title") ||
+        "";
       addNode(ctx, {
         tag: tag.toLowerCase(),
         role: el.getAttribute("role") ?? (tag === "SELECT" ? "select" : "textbox"),
@@ -293,7 +321,14 @@ function handleElement(el: Element, ctx: Ctx): "descend" | "skip" {
 
   // 5) Other interactive elements: emit a labelled node, still descend so text gets masked
   if (visible && el.matches(INTERACTIVE_SEL)) {
-    const label = el.getAttribute("aria-label") || el.textContent || "";
+    const label =
+      el.getAttribute("aria-label") ||
+      getAriaLabelledByText(el) ||
+      el.getAttribute("aria-placeholder") ||
+      el.getAttribute("data-placeholder") ||
+      el.getAttribute("title") ||
+      el.textContent ||
+      "";
     const { text, count } = safeText(ctx, label);
     addNode(ctx, {
       tag: tag.toLowerCase(),
