@@ -1,4 +1,5 @@
 import type { Rect } from "../shared/types";
+import { applyCanvasFaceBlur } from "./faceMasker";
 
 /** Minimal 2D-context surface so this is unit-testable without a real canvas. */
 export interface Fillable {
@@ -34,11 +35,15 @@ export function blackout(ctx: Fillable, rects: Rect[]): void {
   for (const r of rects) ctx.fillRect(r.x, r.y, r.w, r.h);
 }
 
-/** Draws the screenshot offscreen, blacks out the masks, returns a redacted PNG. Throws on any failure (fail closed). */
+/**
+ * Draws the screenshot offscreen, blurs detected faces (device px), blacks out DOM PII masks (CSS px -> device px),
+ * and returns a redacted PNG. Throws on any failure (fail closed).
+ */
 export async function redactImageBlob(
   blob: Blob,
   rects: Rect[],
-  viewport: { w: number; h: number }
+  viewport: { w: number; h: number },
+  faceRects: Rect[] = []
 ): Promise<Blob> {
   const bmp = await createImageBitmap(blob);
   try {
@@ -47,6 +52,9 @@ export async function redactImageBlob(
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("2D context unavailable");
     ctx.drawImage(bmp, 0, 0);
+    if (faceRects.length > 0) {
+      applyCanvasFaceBlur(ctx, bmp, faceRects, bmp.width, bmp.height);
+    }
     blackout(ctx, prepareMaskRects(rects, viewport, scale));
     return await canvas.convertToBlob({ type: "image/png" });
   } finally {
