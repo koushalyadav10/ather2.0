@@ -1,5 +1,7 @@
 import type { Msg } from "../shared/types";
 import { executeAction } from "./actionSynthesizer";
+import { observeBrowserScreen } from "./screenObserver";
+import { discoverPageCapabilities } from "./webDiscovery";
 import { collectSnapshot } from "../sanitizer/domSanitizer";
 import { hasCachedNameSpans, setNameSpans, withRecording } from "../sanitizer/nameCache";
 
@@ -43,6 +45,22 @@ if (!(window as any)[FLAG]) {
         sendResponse({ ok: true, snapshot: collectSnapshot() });
       } catch (err) {
         sendResponse({ ok: false, detail: `Snapshot failed: ${(err as Error).message}` });
+      }
+      return;
+    }
+    if (msg.type === "OBSERVE_SCREEN") {
+      try {
+        sendResponse({ ok: true, observation: observeBrowserScreen() });
+      } catch (err) {
+        sendResponse({ ok: false, detail: `Observation failed: ${(err as Error).message}` });
+      }
+      return;
+    }
+    if (msg.type === "DISCOVER_CAPABILITIES") {
+      try {
+        sendResponse({ ok: true, capabilityMap: discoverPageCapabilities(Boolean(msg.forceRefresh)) });
+      } catch (err) {
+        sendResponse({ ok: false, detail: `Discovery failed: ${(err as Error).message}` });
       }
       return;
     }
