@@ -212,4 +212,36 @@ describe("F. Execution & Actual State Verification", () => {
     expect(thRes.ok).toBe(true);
     expect(thRes.verified).toBe(true);
   });
+
+  it("handles 'exit from full screen', 'Into X mode', 'box cut karo', and hands-free video viewport fullscreen", () => {
+    const ex = planOfflineCommand("exit from full screen");
+    expect(ex.ok).toBe(true);
+    if (ex.ok) expect(ex.actions[0]).toEqual({ type: "MEDIA_CONTROL", command: "exit_fullscreen" });
+
+    for (const cmd of ["Into X mode", "play Into X"]) {
+      const sp = planOfflineCommand(cmd);
+      expect(sp.ok).toBe(true);
+      if (sp.ok) expect(sp.actions[0]).toEqual({ type: "MEDIA_CONTROL", command: "set_speed", value: 2 });
+    }
+
+    const box = planOfflineCommand("yah Jo box Dikh Raha Hai Isko cut karo");
+    expect(box.ok).toBe(true);
+    if (box.ok) expect(box.actions[0]).toEqual({ type: "PRESS", key: "Escape" });
+
+    // Simulate voice mode where navigator.userActivation.isActive is false
+    const origUA = (navigator as { userActivation?: unknown }).userActivation;
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: false }, configurable: true });
+    try {
+      document.body.innerHTML = `<div class="html5-video-player"><video width="320" height="180"></video></div>`;
+      const enterRes = executeAction({ type: "MEDIA_CONTROL", command: "fullscreen" });
+      expect(enterRes.ok).toBe(true);
+      expect(document.documentElement.getAttribute("data-aethera-vp-fs")).toBe("1");
+
+      const exitRes = executeAction({ type: "MEDIA_CONTROL", command: "exit_fullscreen" });
+      expect(exitRes.ok).toBe(true);
+      expect(document.documentElement.hasAttribute("data-aethera-vp-fs")).toBe(false);
+    } finally {
+      Object.defineProperty(navigator, "userActivation", { value: origUA, configurable: true });
+    }
+  });
 });

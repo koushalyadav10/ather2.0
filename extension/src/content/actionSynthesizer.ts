@@ -134,6 +134,9 @@ function doPress(key: string): ActionResult {
   el.dispatchEvent(new KeyboardEvent("keydown", init));
   el.dispatchEvent(new KeyboardEvent("keyup", init));
 
+  if (key === "Escape" && el instanceof HTMLElement) {
+    el.blur();
+  }
   if (key === "Enter" && el instanceof HTMLElement) {
     const form = el.closest("form");
     if (form && typeof form.requestSubmit === "function") form.requestSubmit();
@@ -480,6 +483,62 @@ function doMediaControl(
         }
       }
 
+      if (!hasActivation) {
+        document.getElementById("aethera-fullscreen-handoff")?.remove();
+        let styleEl = document.getElementById("aethera-video-fullscreen-style") as HTMLStyleElement | null;
+        if (!styleEl) {
+          styleEl = document.createElement("style");
+          styleEl.id = "aethera-video-fullscreen-style";
+          styleEl.textContent = `
+            html[data-aethera-vp-fs="1"], html[data-aethera-vp-fs="1"] body {
+              overflow: hidden !important;
+            }
+            html[data-aethera-vp-fs="1"] #masthead-container,
+            html[data-aethera-vp-fs="1"] ytd-mini-guide-renderer,
+            html[data-aethera-vp-fs="1"] #secondary {
+              display: none !important;
+            }
+            html[data-aethera-vp-fs="1"] .html5-video-player {
+              position: fixed !important;
+              top: 0 !important;
+              left: 0 !important;
+              width: 100vw !important;
+              height: 100vh !important;
+              max-width: 100vw !important;
+              max-height: 100vh !important;
+              z-index: 2147483647 !important;
+              background: #000 !important;
+            }
+            html[data-aethera-vp-fs="1"] .html5-video-player video,
+            html[data-aethera-vp-fs="1"] video[data-aethera-vp-fs-target="1"] {
+              width: 100% !important;
+              height: 100% !important;
+              max-width: 100vw !important;
+              max-height: 100vh !important;
+              object-fit: contain !important;
+            }
+            html[data-aethera-vp-fs="1"] video[data-aethera-vp-fs-target="1"] {
+              position: fixed !important;
+              top: 0 !important;
+              left: 0 !important;
+              z-index: 2147483647 !important;
+              background: #000 !important;
+            }
+          `;
+          document.head.appendChild(styleEl);
+        }
+        document.documentElement.setAttribute("data-aethera-vp-fs", "1");
+        if (!document.querySelector(".html5-video-player")) {
+          video.setAttribute("data-aethera-vp-fs-target", "1");
+        }
+        window.dispatchEvent(new Event("resize"));
+        return {
+          ok: true,
+          verified: true,
+          detail: "Verified: expanded video player to full viewport (hands-free)",
+        };
+      }
+
       showFullscreenHandoff(video);
       return {
         ok: false,
@@ -489,6 +548,15 @@ function doMediaControl(
       };
     }
     case "exit_fullscreen": {
+      if (document.documentElement.hasAttribute("data-aethera-vp-fs")) {
+        document.documentElement.removeAttribute("data-aethera-vp-fs");
+        document.getElementById("aethera-video-fullscreen-style")?.remove();
+        document.querySelectorAll("[data-aethera-vp-fs-target]").forEach((el) => {
+          el.removeAttribute("data-aethera-vp-fs-target");
+        });
+        window.dispatchEvent(new Event("resize"));
+        return { ok: true, verified: true, detail: "Verified: exited video viewport fullscreen" };
+      }
       if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
         void document.exitFullscreen().catch(() => {});
         const exited = !document.fullscreenElement;
@@ -600,7 +668,9 @@ function doMediaControl(
       if (!Number.isFinite(rate) || rate < 0.25 || rate > 4) {
         return { ok: false, verified: false, detail: `Invalid playback speed: ${value}` };
       }
+      video.defaultPlaybackRate = rate;
       video.playbackRate = rate;
+      video.dispatchEvent(new Event("ratechange"));
       const verified = Math.abs(video.playbackRate - rate) < 0.01;
       return {
         ok: verified,

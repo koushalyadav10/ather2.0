@@ -340,44 +340,9 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
     }
     if (msg.type === "RUN_ACTION") {
       executeBrowserLevelAction(msg.action)
-        .then(async (browserRes) => {
+        .then((browserRes) => {
           if (browserRes !== null) return browserRes;
-          const res = await routeToActiveTab({ type: "EXECUTE_ACTION", action: msg.action });
-          if (
-            msg.action?.type === "MEDIA_CONTROL" &&
-            msg.action.command === "fullscreen" &&
-            res &&
-            !res.ok &&
-            res.requiresUserGesture
-          ) {
-            const tabRes = await getAutomatableTab();
-            if ("tab" in tabRes && tabRes.tab.windowId !== undefined) {
-              await routeToActiveTab({
-                type: "EXECUTE_ACTION",
-                action: { type: "MEDIA_CONTROL", command: "theater" },
-              }).catch(() => {});
-              await chrome.windows.update(tabRes.tab.windowId, { state: "fullscreen" });
-              return {
-                ok: true,
-                verified: true,
-                detail: "Enabled hands-free browser fullscreen (with player theater expansion)",
-              };
-            }
-          }
-          if (
-            msg.action?.type === "MEDIA_CONTROL" &&
-            msg.action.command === "exit_fullscreen" &&
-            res?.ok
-          ) {
-            const tabRes = await getAutomatableTab();
-            if ("tab" in tabRes && tabRes.tab.windowId !== undefined) {
-              const win = await chrome.windows.get(tabRes.tab.windowId).catch(() => null);
-              if (win?.state === "fullscreen") {
-                await chrome.windows.update(tabRes.tab.windowId, { state: "normal" }).catch(() => {});
-              }
-            }
-          }
-          return res;
+          return routeToActiveTab({ type: "EXECUTE_ACTION", action: msg.action });
         })
         .then(sendResponse);
       return true;

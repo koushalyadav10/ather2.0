@@ -469,6 +469,21 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
       };
     }
   }
+  if (/^(?:(?:please|plz)\s+)?(?:play(?:\s+(?:the\s+)?(?:song|video|this))?\s+)?into\s*x(?:\s+mode)?$/i.test(c)) {
+    return {
+      ok: true,
+      intent: "CLICK_TARGET",
+      actions: [{ type: "MEDIA_CONTROL", command: "set_speed", value: 2 }],
+      ir: {
+        intent: "MEDIA_SPEED",
+        target: "active_media",
+        value: 2,
+        confidence: 0.93,
+        requiresApproval: false,
+        verificationCondition: "media_playbackRate_equals",
+      },
+    };
+  }
   if (/\b(?:speed\s+double|double\s+speed|2x\s+speed)\b/i.test(c)) {
     return {
       ok: true,
@@ -667,8 +682,8 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
   }
 
   if (
-    /(?:exit|close|band)\s*(?:full\s*screen|fullscreen|puri\s*screen)/i.test(c) ||
-    /(?:full\s*screen|fullscreen|puri\s*screen)\s*(?:band|hatao|exit|off)/i.test(c)
+    /(?:exit|leave|close|band|out\s+of)\s+(?:from\s+|the\s+)?(?:full\s*screen|fullscreen|puri\s*screen)/i.test(c) ||
+    /(?:full\s*screen|fullscreen|puri\s*screen)\s*(?:se\s+bahar|band|hatao|exit|off)/i.test(c)
   ) {
     return {
       ok: true,
@@ -809,6 +824,16 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
       intent: "FORM_FILL",
       actions: [{ type: "TYPE_INTO", target: field, text: "", clear: true }],
     };
+  }
+
+  // 4c) Dismiss / Close / Cut open dropdown, suggestion box, drawer, popup, or modal
+  if (
+    /(?:box|dropdown|drawer|popup|suggestions?|modal)\b.*?(?:cut|close|band|hatao|dismiss|clear)\b/i.test(c) ||
+    /^(?:please\s+)?(?:close|cut|band|hatao|dismiss)\s+(?:the\s+|this\s+|ye\s+|yeh\s+)?(?:box|dropdown|drawer|popup|suggestions?|modal)\b/i.test(
+      c
+    )
+  ) {
+    return { ok: true, intent: "PRESS_KEY", actions: [{ type: "PRESS", key: "Escape" }] };
   }
 
   // 5) Explicit URL / Known Site Navigation ("open youtube", "open WhatsApp app", "youtube kholo")
