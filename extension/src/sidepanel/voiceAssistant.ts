@@ -155,6 +155,7 @@ export function createVoiceSession(
   let finalConfidence: number | undefined;
   let lastEmittedNorm = "";
   let lastEmittedAt = 0;
+  let activeSeq = 0;
 
   const cleanup = () => {
     if (recognition) {
@@ -189,6 +190,7 @@ export function createVoiceSession(
     finalTranscript = "";
     latestInterim = "";
     finalConfidence = undefined;
+    const mySeq = ++activeSeq;
 
     try {
       const rec = new Ctor();
@@ -204,12 +206,12 @@ export function createVoiceSession(
       }
 
       rec.onstart = () => {
-        if (cancelled) return;
+        if (cancelled || mySeq !== activeSeq) return;
         callbacks.onStateChange("listening");
       };
 
       rec.onresult = (event) => {
-        if (cancelled) return;
+        if (cancelled || mySeq !== activeSeq) return;
         let finals = "";
         let interims = "";
         let conf: number | undefined;
@@ -264,6 +266,7 @@ export function createVoiceSession(
       };
 
       rec.onerror = (event) => {
+        if (mySeq !== activeSeq) return;
         if (cancelled || event.error === "aborted") {
           cleanup();
           callbacks.onStateChange("idle");
@@ -280,6 +283,7 @@ export function createVoiceSession(
       };
 
       rec.onend = () => {
+        if (mySeq !== activeSeq) return;
         const text = (finalTranscript || latestInterim).trim();
         const conf = finalConfidence;
         cleanup();
@@ -291,6 +295,15 @@ export function createVoiceSession(
           if (!manuallyStopped) {
             startInternal(Ctor, activeLang, true, true);
             return;
+          }
+          if (latestInterim.trim()) {
+            const flushed = deduplicateTranscript(latestInterim.trim());
+            const fNorm = flushed.toLowerCase();
+            if (flushed && fNorm !== lastEmittedNorm) {
+              lastEmittedNorm = fNorm;
+              lastEmittedAt = Date.now();
+              callbacks.onResult(flushed, conf, isTranscriptUnclear(flushed, conf));
+            }
           }
           callbacks.onInterim("");
           callbacks.onStateChange("idle");

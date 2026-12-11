@@ -8,6 +8,7 @@ AETHERA Offline Voice Native Messaging Host (Windows)
 
 from __future__ import annotations
 
+import collections
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -30,8 +31,13 @@ from pathlib import Path
 if sys.platform == "win32":
     import msvcrt
 
-    msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
-    msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
+    try:
+        if hasattr(sys.stdin, "fileno"):
+            msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
+        if hasattr(sys.stdout, "fileno"):
+            msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
+    except (io.UnsupportedOperation, AttributeError, OSError, ValueError):
+        pass
 
 MODEL_FILENAME = "ggml-small-q5_1.bin"
 MODEL_VERSION = "whisper-small-q5_1-v1"
@@ -502,11 +508,14 @@ class VoiceSessionManager:
 
     def _vad_loop(self) -> None:
         assert self._mic is not None
+        pre_roll: collections.deque[bytes] = collections.deque(maxlen=4)  # 400ms pre-speech buffer
         speech_buf = bytearray()
         speaking = False
         silence_chunks = 0
-        rms_threshold = 420.0
-        end_silence_chunks = 5  # 500ms pause ends utterance for responsive real-time feel
+        rms_threshold = 260.0  # Lower threshold so quiet speech is not discarded
+        end_silence_chunks = 12  # 1.2s pause avoids cutting natural mid-sentence pauses
+        single_shot_end_chunks = 14  # 1.4s pause auto-finalizes single-shot utterances
+        max_utterance_bytes = SAMPLE_RATE * 2 * 30  # 30s safety cap
 
         while not self._cancel_event.is_set():
             try:
@@ -518,26 +527,43 @@ class VoiceSessionManager:
 
             rms = pcm_rms(chunk)
             if rms >= rms_threshold:
+                if not speaking:
+                    for pre in pre_roll:
+                        speech_buf.extend(pre)
+                    pre_roll.clear()
                 speaking = True
                 silence_chunks = 0
-                speech_buf.extend(chunk)
+                if len(speech_buf) < max_utterance_bytes:
+                    speech_buf.extend(chunk)
             elif speaking:
-                speech_buf.extend(chunk)
+                if len(speech_buf) < max_utterance_bytes:
+                    speech_buf.extend(chunk)
                 silence_chunks += 1
-                if silence_chunks >= end_silence_chunks and self._continuous:
-                    self._flush_utterance(bytes(speech_buf))
-                    speech_buf.clear()
-                    speaking = False
-                    silence_chunks = 0
-                    if not self._cancel_event.is_set() and not self._stop_event.is_set():
-                        send_native_message({"type": "STATUS", "state": "listening", "detail": "Listening..."})
+                threshold_chunks = end_silence_chunks if self._continuous else single_shot_end_chunks
+                if silence_chunks >= threshold_chunks:
+                    if self._continuous:
+                        self._flush_utterance(bytes(speech_buf))
+                        speech_buf.clear()
+                        speaking = False
+                        silence_chunks = 0
+                        if not self._cancel_event.is_set() and not self._stop_event.is_set():
+                            send_native_message({"type": "STATUS", "state": "listening", "detail": "Listening..."})
+                    else:
+                        # Single-shot: finalize cleanly on post-speech silence
+                        self._stop_event.set()
+                        if self._mic:
+                            self._mic.stop()
+                            self._mic = None
+                        break
+            else:
+                pre_roll.append(chunk)
 
-            if self._stop_event.is_set() and self._mic.audio_queue.empty():
+            if self._stop_event.is_set() and (self._mic is None or self._mic.audio_queue.empty()):
                 break
 
         if not self._cancel_event.is_set() and len(speech_buf) >= CHUNK_BYTES * 2:
             self._flush_utterance(bytes(speech_buf))
-        elif not self._cancel_event.is_set() and self._stop_event.is_set():
+        elif not self._cancel_event.is_set() and self._stop_event.is_set() and not speaking:
             send_native_message({"type": "ERROR", "code": "no-speech", "detail": "No speech detected."})
 
         send_native_message({"type": "STATUS", "state": "idle", "detail": "Stopped"})

@@ -1,5 +1,6 @@
 import { redactText } from "../sanitizer/detector";
 import { collectSnapshot } from "../sanitizer/domSanitizer";
+import { extractStructuredTables, type ExtractedTable } from "./webDiscovery";
 
 export interface MediaState {
   hasVideo: boolean;
@@ -19,6 +20,12 @@ export interface SearchResultItem {
   subtitle: string;
 }
 
+export interface WhatsAppMessagePreview {
+  sender: "incoming" | "outgoing" | "unknown";
+  author: string;
+  text: string;
+}
+
 export interface BrowserObservation {
   page: {
     origin: string;
@@ -34,10 +41,12 @@ export interface BrowserObservation {
     headerTitle: string;
     hasSearchBox: boolean;
     visibleChats: string[];
+    recentMessages?: WhatsAppMessagePreview[];
   } | null;
   headings: string[];
   summaryText: string;
   interactiveLabels: string[];
+  tables?: ExtractedTable[];
 }
 
 function isVisibleEl(el: Element): boolean {
@@ -163,12 +172,34 @@ function observeActiveChat(app: BrowserObservation["page"]["app"]): BrowserObser
       if (visibleChats.length >= 12) break;
     }
   }
+  const recentMessages: WhatsAppMessagePreview[] = [];
+  const msgNodes = Array.from(
+    document.querySelectorAll<HTMLElement>('#main [data-testid="msg-container"], #main .message-in, #main .message-out')
+  );
+  for (const node of msgNodes.slice(-8)) {
+    const isOut = node.classList.contains("message-out") || Boolean(node.querySelector('[data-testid="msg-dblcheck"], [data-icon="msg-dblcheck"], [data-icon="msg-check"]'));
+    const isIn = node.classList.contains("message-in");
+    const sender: WhatsAppMessagePreview["sender"] = isOut ? "outgoing" : isIn ? "incoming" : "unknown";
+    const prePlain = node.getAttribute("data-pre-plain-text") || node.querySelector("[data-pre-plain-text]")?.getAttribute("data-pre-plain-text") || "";
+    const authorMatch = prePlain.match(/\]\s*([^:]+):/);
+    const rawAuthor = isOut ? "You" : (authorMatch?.[1]?.trim() || headerTitle || "Contact");
+    const txtEl = node.querySelector<HTMLElement>('[data-testid="selectable-text"], .selectable-text, span.copyable-text') ?? node;
+    const rawText = (txtEl.textContent || "").replace(/\s+/g, " ").trim().slice(0, 220);
+    if (!rawText) continue;
+    recentMessages.push({
+      sender,
+      author: redactText(rawAuthor).text,
+      text: redactText(rawText).text,
+    });
+  }
+
   return {
     hasComposeBox: Boolean(compose && isVisibleEl(compose)),
     composeTextLength: compose ? (compose.textContent || "").trim().length : 0,
     headerTitle,
     hasSearchBox: Boolean(searchBox && isVisibleEl(searchBox)),
     visibleChats,
+    ...(recentMessages.length > 0 ? { recentMessages } : {}),
   };
 }
 
@@ -211,6 +242,8 @@ export function observeBrowserScreen(): BrowserObservation {
     }
   }
 
+  const tables = typeof document !== "undefined" ? extractStructuredTables(document) : [];
+
   return {
     page: {
       origin,
@@ -224,5 +257,6 @@ export function observeBrowserScreen(): BrowserObservation {
     headings,
     summaryText,
     interactiveLabels,
+    ...(tables.length > 0 ? { tables } : {}),
   };
 }

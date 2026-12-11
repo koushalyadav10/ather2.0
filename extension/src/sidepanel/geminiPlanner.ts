@@ -1,5 +1,5 @@
 import type { Action } from "../shared/types";
-import type { SanitizedAiContext } from "./aiContext";
+import { assertSafeSanitizedContext, type SanitizedAiContext } from "./aiContext";
 import { DEFAULT_GEMINI_MODEL } from "./settingsStorage";
 
 export type AiIntent =
@@ -87,8 +87,15 @@ function normalizeAndValidateAction(item: unknown): Action {
 
   switch (type) {
     case "CLICK": {
-      if (typeof a.x !== "number" || typeof a.y !== "number" || !Number.isFinite(a.x) || !Number.isFinite(a.y)) {
-        throw new Error("CLICK requires finite numeric x and y");
+      if (
+        typeof a.x !== "number" ||
+        typeof a.y !== "number" ||
+        !Number.isFinite(a.x) ||
+        !Number.isFinite(a.y) ||
+        a.x < 0 ||
+        a.y < 0
+      ) {
+        throw new Error("CLICK requires finite non-negative numeric x and y");
       }
       return { type: "CLICK", x: Math.round(a.x), y: Math.round(a.y) };
     }
@@ -180,6 +187,9 @@ export function validateAndNormalizeAiPlan(
   if (!Array.isArray(obj.actions)) {
     throw new Error("AI plan missing actions array");
   }
+  if (rawActions.length > 15) {
+    throw new Error(`AI plan exceeds maximum allowed action count (15, got ${rawActions.length})`);
+  }
 
   // Ambiguous/unsupported intents must never execute actions; READ_INFO may only scroll if requested
   let actions: Action[] = [];
@@ -246,6 +256,12 @@ function buildSystemPrompt(instruction: string, ctx: SanitizedAiContext): string
     `PAGE: origin=${ctx.page.origin} path=${ctx.page.path} title=${ctx.page.title} viewport=${ctx.viewport.w}x${ctx.viewport.h}`,
     `DOM ELEMENTS (${ctx.elements.length}):`,
     JSON.stringify(ctx.elements),
+    ...(ctx.capabilities?.length
+      ? [`DISCOVERED CAPABILITIES (${ctx.capabilities.length}):`, JSON.stringify(ctx.capabilities)]
+      : []),
+    ...(ctx.tables?.length
+      ? [`STRUCTURED TABLES (${ctx.tables.length}):`, JSON.stringify(ctx.tables)]
+      : []),
     "",
     `USER INSTRUCTION: ${instruction}`,
   ].join("\n");
@@ -301,6 +317,7 @@ export async function planWithGemini(
   context: SanitizedAiContext,
   opts: PlanWithGeminiOptions
 ): Promise<AiPlanResult> {
+  assertSafeSanitizedContext(context);
   const apiKey = opts.apiKey.trim();
   if (!apiKey) {
     return {
@@ -362,6 +379,11 @@ export async function planWithGemini(
       const discovered = await resolveAvailableFlashModel(apiKey, fetchFn, ctrl.signal);
       if (discovered && discovered !== model) {
         model = discovered;
+        resp = await callGenerate(model);
+      }
+    } else if (resp.status >= 500 && resp.status <= 503 && !ctrl.signal.aborted) {
+      await new Promise((r) => setTimeout(r, 350));
+      if (!ctrl.signal.aborted) {
         resp = await callGenerate(model);
       }
     }

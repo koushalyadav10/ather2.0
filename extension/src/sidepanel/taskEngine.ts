@@ -5,7 +5,7 @@ export interface TaskState {
   originalInstruction: string;
   normalizedTranscript: string;
   currentSite: string;
-  status: "idle" | "running" | "waiting_approval" | "paused" | "completed" | "failed" | "cancelled";
+  status: "idle" | "running" | "waiting_approval" | "paused" | "completed" | "partial" | "failed" | "cancelled";
   completedActions: string[];
   failedActions: string[];
   entities: {
@@ -20,10 +20,13 @@ export interface TaskState {
 
 export interface TaskEngineDeps {
   sendBrowserAction: (action: Action) => Promise<ActionResult>;
-  sendDesktopAction: (action: Record<string, unknown>) => Promise<{ ok: boolean; detail: string; latestFile?: unknown }>;
+  sendDesktopAction?: (action: Record<string, unknown>) => Promise<{ ok: boolean; detail: string; latestFile?: unknown }>;
   observeScreen: () => Promise<BrowserObservation | null>;
   isCancelled: () => boolean;
   onLog: (line: string) => void;
+  onFullscreenHandoff?: (detail: string | null) => void;
+  lastTypedTarget?: string;
+  onTargetTyped?: (target: string) => void;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -59,6 +62,7 @@ export async function runClosedLoopSteps(
   state.status = "running";
   let okCount = 0;
   let failCount = 0;
+  let lastTypedTarget = deps.lastTypedTarget ?? "";
 
   for (let i = 0; i < steps.length; i++) {
     if (deps.isCancelled()) {
@@ -69,6 +73,12 @@ export async function runClosedLoopSteps(
 
     const step = steps[i];
     if (step.target === "desktop") {
+      if (!deps.sendDesktopAction) {
+        failCount++;
+        state.failedActions.push("desktop:Desktop action handler unavailable in browser-only mode");
+        deps.onLog("DESKTOP -> FAIL Desktop action handler unavailable");
+        break;
+      }
       const dRes = await deps.sendDesktopAction(step.action as Record<string, unknown>);
       const actType = String((step.action as Record<string, unknown>).type ?? "DESKTOP");
       deps.onLog(`DESKTOP ${actType} -> ${dRes.ok ? "OK" : "FAIL"} ${dRes.detail}`);
@@ -84,16 +94,104 @@ export async function runClosedLoopSteps(
       continue;
     }
 
-    const action = step.action as Action;
+    let action = step.action as Action;
+    if (action.type === "TYPE_INTO" && action.target === "__LAST_FIELD__") {
+      action = { ...action, target: lastTypedTarget || "search" };
+    }
+
+    // Precondition check: validate HTTP(S) URLs before NAVIGATE / TAB_NEW(url)
+    if (action.type === "NAVIGATE" || (action.type === "TAB_NEW" && action.url)) {
+      const rawUrl = action.type === "NAVIGATE" ? action.url : action.url!;
+      if (!/^https?:\/\//i.test(rawUrl)) {
+        const msg = `Precondition failed: unsafe URL "${rawUrl}"`;
+        failCount++;
+        state.failedActions.push(`${action.type}:${msg}`);
+        deps.onLog(`${action.type} -> FAIL ${msg}`);
+        break;
+      }
+    }
+
+    // Universal Smart Back: close active overlays first; on WhatsApp Web clear search instead of leaving tab
+    if (action.type === "HISTORY_BACK") {
+      const obs = await deps.observeScreen();
+      if (obs) state.lastObservation = obs;
+      await deps.sendBrowserAction({ type: "PRESS", key: "Escape" });
+      if (obs?.page.app === "whatsapp") {
+        const r = await deps.sendBrowserAction({ type: "TYPE_INTO", target: "search", text: "", clear: true });
+        deps.onLog(`SMART BACK -> Cleared WhatsApp overlay/search (${r.ok ? "OK" : "Escape"})`);
+        okCount++;
+        state.completedActions.push(action.type);
+        state.verificationResults.push("Verified in-app WhatsApp Smart Back");
+        continue;
+      }
+    }
+
     let res = await deps.sendBrowserAction(action);
 
-    // Bounded recovery: if CLICK_TARGET fails (not a title mismatch), scroll down once, re-observe, and retry
-    if (!res.ok && action.type === "CLICK_TARGET" && !/does not match/i.test(res.detail)) {
+    // Fallback for single-"Name" forms (e.g. Google Forms) when "first name" + "last name" split isn't present
+    if (
+      action.type === "TYPE_INTO" &&
+      action.target === "first name" &&
+      i + 1 < steps.length &&
+      steps[i + 1]?.target === "browser" &&
+      (steps[i + 1].action as Action).type === "TYPE_INTO" &&
+      ((steps[i + 1].action as Extract<Action, { type: "TYPE_INTO" }>).target === "last name") &&
+      (!res.ok || !/first/i.test(res.detail))
+    ) {
+      const nextAct = steps[i + 1].action as Extract<Action, { type: "TYPE_INTO" }>;
+      res = await deps.sendBrowserAction({
+        type: "TYPE_INTO",
+        target: "name",
+        text: `${action.text} ${nextAct.text}`.trim(),
+        clear: action.clear,
+      });
+      if (res.ok) {
+        i++; // skip paired last name step
+        okCount++;
+        state.completedActions.push("TYPE_INTO");
+      }
+    }
+
+    // Bounded recovery for CLICK_TARGET: WhatsApp sidebar search OR single scroll + re-observe
+    if (
+      !res.ok &&
+      action.type === "CLICK_TARGET" &&
+      !/^__NTH_RESULT__:/.test(action.target) &&
+      !/multiple|does not match/i.test(res.detail)
+    ) {
+      const obs = await deps.observeScreen();
+      if (obs) state.lastObservation = obs;
+      if (obs?.page.app === "whatsapp") {
+        deps.onLog(`RECOVER -> Searching "${action.target}" in WhatsApp sidebar...`);
+        const sRes = await deps.sendBrowserAction({
+          type: "TYPE_INTO",
+          target: "search",
+          text: action.target,
+          clear: true,
+        });
+        if (sRes.ok) {
+          await sleep(500);
+          res = await deps.sendBrowserAction(action);
+        }
+      } else {
+        deps.onLog(`RECOVER -> Scrolling down and re-observing before retrying "${action.target}"`);
+        await deps.sendBrowserAction({ type: "SCROLL", dy: 380 });
+        await sleep(300);
+        state.lastObservation = await deps.observeScreen();
+        res = await deps.sendBrowserAction(action);
+      }
+    } else if (!res.ok && action.type === "CLICK_TARGET" && /^__NTH_RESULT__:/.test(action.target) && !/does not match/i.test(res.detail)) {
       deps.onLog(`RECOVER -> Scrolling down and re-observing before retrying "${action.target}"`);
       await deps.sendBrowserAction({ type: "SCROLL", dy: 380 });
-      await sleep(350);
+      await sleep(300);
       state.lastObservation = await deps.observeScreen();
       res = await deps.sendBrowserAction(action);
+    }
+
+    if (res.requiresUserGesture) {
+      deps.onFullscreenHandoff?.(res.detail);
+    } else if (res.ok && action.type === "MEDIA_CONTROL" && action.command === "fullscreen") {
+      deps.onFullscreenHandoff?.(null);
     }
 
     deps.onLog(`${action.type} -> ${res.ok ? "OK" : "FAIL"} ${res.detail}`);
@@ -101,6 +199,11 @@ export async function runClosedLoopSteps(
       failCount++;
       state.failedActions.push(`${action.type}:${res.detail}`);
       break;
+    }
+
+    if (action.type === "TYPE_INTO" && action.target !== "__LAST_FIELD__") {
+      lastTypedTarget = action.target;
+      deps.onTargetTyped?.(action.target);
     }
 
     okCount++;
@@ -203,7 +306,11 @@ export async function runClosedLoopSteps(
   }
 
   if (state.status !== "cancelled") {
-    state.status = failCount > 0 ? "failed" : "completed";
+    if (failCount > 0) {
+      state.status = okCount > 0 ? "partial" : "failed";
+    } else {
+      state.status = "completed";
+    }
   }
   return { okCount, failCount, state };
 }

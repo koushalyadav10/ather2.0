@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import type { Action, ActionResult, PreviewResult } from "../shared/types";
 import { planCommand } from "./localPlanner";
 import { checkDesktopAgentHealth, executeDesktopAction, planWithLocalAgent } from "./desktopClient";
-import { runClosedLoopSteps, waitForCondition, type TaskState } from "./taskEngine";
+import { runClosedLoopSteps, type ExecutionStep, type TaskState } from "./taskEngine";
 import type { BrowserObservation } from "../content/screenObserver";
 import { buildSanitizedAiContext } from "./aiContext";
 import {
@@ -16,7 +16,9 @@ import {
   clearGeminiApiKey,
   DEFAULT_GEMINI_MODEL,
   loadGeminiSettings,
+  loadVoicePreferences,
   saveGeminiSettings,
+  saveVoicePreferences,
   SUPPORTED_GEMINI_MODELS,
   validateGeminiApiKey,
 } from "./settingsStorage";
@@ -143,10 +145,6 @@ export function App() {
   const refreshNativeHealth = async () => {
     const res = await checkNativeHostHealth();
     setNativeHealth(res);
-    // Strict offline mode: never silently fall back to online Web Speech API.
-    if (res.ok && res.hostConnected) {
-      setVoiceBackend("native");
-    }
     return res;
   };
 
@@ -363,6 +361,10 @@ export function App() {
         setKeyStatus({ connected: true, text: `Configured (${s.model})` });
       }
     });
+    void loadVoicePreferences().then((vp) => {
+      setVoiceLang(vp.voiceLang);
+      setVoiceBackend(vp.voiceBackend);
+    });
   }, []);
 
   const send = (action: Action): Promise<ActionResult> =>
@@ -377,149 +379,52 @@ export function App() {
     push("CANCEL -> Execution / AI request cancelled");
   };
 
+  const observeBrowser = async (): Promise<BrowserObservation | null> => {
+    const r = (await chrome.runtime.sendMessage({ type: "OBSERVE_SCREEN" }).catch(() => null)) as {
+      ok?: boolean;
+      observation?: BrowserObservation;
+    } | null;
+    return r?.ok && r.observation ? r.observation : null;
+  };
+
   const executeActions = async (actions: Action[], label: string) => {
     cancelExecRef.current = false;
     setPlannedActions(actions);
     if (actions.length === 0) return;
 
     push(`${label} -> ${actions.map((a) => a.type).join(", ")}`);
-    let okCount = 0;
-    let failCount = 0;
-    for (let i = 0; i < actions.length; i++) {
-      let a = actions[i];
-      if (cancelExecRef.current) {
-        push("ABORT -> Remaining actions cancelled");
-        break;
-      }
-      if (a.type === "TYPE_INTO" && a.target === "__LAST_FIELD__") {
-        const prevTarget = lastTypedTargetRef.current || "search";
-        a = { ...a, target: prevTarget };
-      }
-      // Universal Smart Back: close any active search dropdown/overlay first; on WhatsApp stay in-app
-      if (a.type === "HISTORY_BACK") {
-        const obsRes = (await chrome.runtime.sendMessage({ type: "OBSERVE_SCREEN" }).catch(() => null)) as {
-          ok?: boolean;
-          observation?: BrowserObservation;
-        } | null;
-        await send({ type: "PRESS", key: "Escape" });
-        if (obsRes?.ok && obsRes.observation?.page.app === "whatsapp") {
-          const r = await send({ type: "TYPE_INTO", target: "search", text: "", clear: true });
-          push(`SMART BACK -> Cleared WhatsApp overlay/search (${r.ok ? "OK" : "Escape"})`);
-          okCount++;
-          continue;
-        }
-      }
-      let res = await send(a);
-      // Fallback for single-"Name" forms (e.g. Google Forms) when "first name" + "last name" split isn't present
-      if (
-        a.type === "TYPE_INTO" &&
-        a.target === "first name" &&
-        i + 1 < actions.length &&
-        actions[i + 1].type === "TYPE_INTO" &&
-        (actions[i + 1] as Extract<Action, { type: "TYPE_INTO" }>).target === "last name" &&
-        (!res.ok || !/first/i.test(res.detail))
-      ) {
-        const nextAct = actions[i + 1] as Extract<Action, { type: "TYPE_INTO" }>;
-        res = await send({
-          type: "TYPE_INTO",
-          target: "name",
-          text: `${a.text} ${nextAct.text}`.trim(),
-          clear: a.clear,
-        });
-        if (res.ok) {
-          i++; // skip paired last name action
-          okCount++; // count both combined
-        }
-      }
-      if (
-        !res.ok &&
-        a.type === "CLICK_TARGET" &&
-        !/^__NTH_RESULT__:/.test(a.target) &&
-        !/multiple|does not match/i.test(res.detail)
-      ) {
-        const obsRes = (await chrome.runtime.sendMessage({ type: "OBSERVE_SCREEN" }).catch(() => null)) as {
-          ok?: boolean;
-          observation?: BrowserObservation;
-        } | null;
-        if (obsRes?.ok && obsRes.observation?.page.app === "whatsapp") {
-          push(`RECOVER -> Searching "${a.target}" in WhatsApp sidebar...`);
-          const sRes = await send({ type: "TYPE_INTO", target: "search", text: a.target, clear: true });
-          if (sRes.ok) {
-            await sleep(600);
-            res = await send(a);
-          }
-        }
-      }
-      if (res.requiresUserGesture) {
-        setFullscreenHandoffMsg(res.detail);
-      } else if (res.ok && a.type === "MEDIA_CONTROL" && a.command === "fullscreen") {
-        setFullscreenHandoffMsg("");
-      }
-      push(`${a.type} -> ${res.ok ? "OK" : "FAIL"} ${res.detail}`);
-      if (res.ok) {
-        if (a.type === "TYPE_INTO" && a.target !== "__LAST_FIELD__") {
-          lastTypedTargetRef.current = a.target;
-        }
-        okCount++;
-        // Condition-based wait for multi-step Stage 1 chains (NAVIGATE, search Enter, result click)
-        if (i + 1 < actions.length) {
-          const observe = async () => {
-            const r = (await chrome.runtime.sendMessage({ type: "OBSERVE_SCREEN" }).catch(() => null)) as {
-              ok?: boolean;
-              observation?: BrowserObservation;
-            } | null;
-            return r?.ok && r.observation ? r.observation : null;
-          };
-          if (a.type === "NAVIGATE") {
-            let host = "";
-            try {
-              host = new URL(a.url).hostname.replace(/^www\./, "");
-            } catch {
-              host = "";
-            }
-            const nextAct = actions[i + 1];
-            const needSearch = nextAct?.type === "TYPE_INTO" && /search/i.test(nextAct.target);
-            const needWhatsAppChats = host.includes("whatsapp.com") && nextAct?.type === "CLICK_TARGET";
-            const w = await waitForCondition(
-              observe,
-              (obs) => {
-                const originOk = Boolean(obs.page.origin && (!host || obs.page.origin.includes(host)));
-                if (!originOk) return false;
-                if (needSearch) {
-                  return obs.interactiveLabels.some((l) => /search/i.test(l)) || Boolean(obs.activeChat?.hasSearchBox);
-                }
-                if (needWhatsAppChats) {
-                  return Boolean(obs.activeChat && obs.activeChat.visibleChats.length > 0);
-                }
-                return true;
-              },
-              needWhatsAppChats ? 12000 : 10000
-            );
-            push(`OBSERVATION -> ${w.met ? `Page ready (${w.observation?.page.origin})` : "Waiting for page readiness timed out"}`);
-          } else if (a.type === "PRESS" && a.key === "Enter" && i > 0 && actions[i - 1].type === "TYPE_INTO") {
-            const w = await waitForCondition(observe, (obs) => obs.results.length > 0, 8000);
-            push(`OBSERVATION -> ${w.met ? `${w.observation?.results.length} results loaded` : "No results detected"}`);
-          } else if (a.type === "CLICK_TARGET" && /^__NTH_RESULT__:/.test(a.target)) {
-            const w = await waitForCondition(
-              observe,
-              (obs) => obs.media.hasVideo && (obs.media.playing || obs.page.path.includes("/watch")),
-              7000
-            );
-            if (w.observation?.media.hasVideo) {
-              push(`VERIFICATION -> ${w.observation.media.playing ? "PLAYING" : "LOADED"} "${w.observation.media.title}"`);
-            }
-          } else {
-            await sleep(250);
-          }
-        }
-      } else {
-        failCount++;
-        break;
-      }
-      await sleep(300);
-    }
+    const steps: ExecutionStep[] = actions.map((action) => ({ target: "browser", action }));
+    const initialObs = await observeBrowser();
+    const taskState: TaskState = {
+      originalInstruction: cmd.trim() || label,
+      normalizedTranscript: cmd.trim() || label,
+      currentSite: initialObs?.page.origin ?? "",
+      status: "running",
+      completedActions: [],
+      failedActions: [],
+      entities: {},
+      lastObservation: initialObs,
+      verificationResults: [],
+    };
+
+    const { okCount, failCount, state: finalState } = await runClosedLoopSteps(taskState, steps, {
+      sendBrowserAction: send,
+      observeScreen: observeBrowser,
+      isCancelled: () => cancelExecRef.current,
+      onLog: push,
+      lastTypedTarget: lastTypedTargetRef.current,
+      onTargetTyped: (target) => {
+        lastTypedTargetRef.current = target;
+      },
+      onFullscreenHandoff: (detail) => {
+        setFullscreenHandoffMsg(detail ?? "");
+      },
+    });
+
     const reportMsg = `${okCount} of ${actions.length} actions completed${failCount ? `, ${failCount} failed` : ""}`;
-    push(`REPORT -> ${okCount}/${actions.length} actions completed${failCount ? ` (${failCount} failed)` : ""}`);
+    push(
+      `REPORT -> ${okCount}/${actions.length} actions completed${failCount ? ` (${failCount} failed)` : ""} [${finalState.status}]`
+    );
     if (offlineTtsRef.current) {
       const ttsRes = await speakOffline(reportMsg, {
         enabled: true,
@@ -792,9 +697,14 @@ export function App() {
         return;
       }
 
+      const capRes = (await chrome.runtime.sendMessage({ type: "DISCOVER_CAPABILITIES" }).catch(() => null)) as {
+        ok?: boolean;
+        capabilityMap?: Parameters<typeof buildSanitizedAiContext>[1];
+      } | null;
+
       let context;
       try {
-        context = buildSanitizedAiContext(previewRes);
+        context = buildSanitizedAiContext(previewRes, capRes?.ok ? capRes.capabilityMap : null);
       } catch (ctxErr) {
         const msg = (ctxErr as Error).message;
         setStatusMsg(msg);
@@ -1051,8 +961,12 @@ export function App() {
           <select
             aria-label="Voice language"
             value={voiceLang}
-            onChange={(e) => setVoiceLang(e.target.value as VoiceLanguage)}
-            disabled={voiceState === "listening" || voiceState === "requesting_permission"}
+            onChange={(e) => {
+              const nextLang = e.target.value as VoiceLanguage;
+              setVoiceLang(nextLang);
+              void saveVoicePreferences({ voiceLang: nextLang });
+            }}
+            disabled={voiceState === "listening" || voiceState === "requesting_permission" || voiceState === "processing"}
             style={{
               background: "#07101c",
               color: "#9ef",
@@ -1060,6 +974,9 @@ export function App() {
               borderRadius: 6,
               padding: "5px 6px",
               fontSize: 11,
+              maxWidth: "100%",
+              minWidth: 0,
+              cursor: "pointer",
             }}
           >
             {VOICE_LANGUAGES.map((l) => (
@@ -1090,8 +1007,12 @@ export function App() {
           <select
             aria-label="Voice engine"
             value={voiceBackend}
-            disabled={voiceState === "listening" || voiceState === "requesting_permission"}
-            onChange={(e) => setVoiceBackend(e.target.value as "native" | "webspeech")}
+            disabled={voiceState === "listening" || voiceState === "requesting_permission" || voiceState === "processing"}
+            onChange={(e) => {
+              const nextBackend = e.target.value as "native" | "webspeech";
+              setVoiceBackend(nextBackend);
+              void saveVoicePreferences({ voiceBackend: nextBackend });
+            }}
             style={{
               background: "#07101c",
               color: voiceBackend === "native" ? "#7ee787" : "#9ef",
@@ -1099,6 +1020,9 @@ export function App() {
               borderRadius: 6,
               padding: "5px 6px",
               fontSize: 11,
+              maxWidth: "100%",
+              minWidth: 0,
+              cursor: "pointer",
             }}
           >
             <option value="native">🔒 Offline Whisper.cpp</option>
@@ -1194,14 +1118,23 @@ export function App() {
         {voiceError && (
           <div style={{ marginTop: 8, padding: 8, borderRadius: 6, background: "#2b1215", border: "1px solid #f85149", fontSize: 11, color: "#ffa198" }}>
             <div>{voiceError}</div>
-            {(voiceErrorCode === "not-allowed" || voiceErrorCode === "service-not-allowed") && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
               <button
-                style={{ ...btn, background: "#8957e5", marginTop: 6, fontSize: 11, padding: "4px 10px" }}
-                onClick={openMicPermissionTab}
+                style={{ ...btn, background: "#1f6feb", fontSize: 11, padding: "4px 10px" }}
+                onClick={() => void startVoiceListening()}
+                disabled={busy}
               >
-                🔓 Grant Mic Permission (Opens Tab)
+                🔄 Retry Mic
               </button>
-            )}
+              {(voiceErrorCode === "not-allowed" || voiceErrorCode === "service-not-allowed") && (
+                <button
+                  style={{ ...btn, background: "#8957e5", fontSize: 11, padding: "4px 10px" }}
+                  onClick={openMicPermissionTab}
+                >
+                  🔓 Grant Mic Permission (Opens Tab)
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -1387,15 +1320,23 @@ export function App() {
           />
           <label style={{ display: "block", marginTop: 8, marginBottom: 4 }}>Model</label>
           <select
+            aria-label="Gemini model"
             value={model}
-            onChange={(e) => setModel(e.target.value)}
+            disabled={busy}
+            onChange={(e) => {
+              const nextModel = e.target.value;
+              setModel(nextModel);
+              void saveGeminiSettings({ model: nextModel });
+            }}
             style={{
               width: "100%",
+              maxWidth: "100%",
               background: "#07101c",
               color: "#9ef",
               border: "1px solid #234",
               padding: 6,
               borderRadius: 6,
+              cursor: "pointer",
             }}
           >
             {SUPPORTED_GEMINI_MODELS.map((m) => (

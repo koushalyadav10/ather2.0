@@ -114,4 +114,102 @@ describe("Closed-loop TaskEngine & Test H variants", () => {
       ],
     });
   });
+
+  it("enforces URL preconditions, WhatsApp sidebar recovery, single-name fallback, handoff & partial status", async () => {
+    const baseState = (instr: string): TaskState => ({
+      originalInstruction: instr,
+      normalizedTranscript: instr,
+      currentSite: "",
+      status: "idle",
+      completedActions: [],
+      failedActions: [],
+      entities: {},
+      lastObservation: null,
+      verificationResults: [],
+    });
+
+    // 1. Unsafe URL precondition blocks NAVIGATE before sendBrowserAction runs
+    let browserCalled = false;
+    const unsafeRes = await runClosedLoopSteps(
+      baseState("bad nav"),
+      [{ target: "browser", action: { type: "NAVIGATE", url: "javascript:alert(1)" } }],
+      {
+        sendBrowserAction: async () => {
+          browserCalled = true;
+          return { ok: true, detail: "ok" };
+        },
+        observeScreen: async () => null,
+        isCancelled: () => false,
+        onLog: () => {},
+      }
+    );
+    expect(browserCalled).toBe(false);
+    expect(unsafeRes.failCount).toBe(1);
+    expect(unsafeRes.state.status).toBe("failed");
+
+    // 2. WhatsApp sidebar search recovery
+    let waClicks = 0;
+    let waSearched = false;
+    const waRes = await runClosedLoopSteps(
+      baseState("open Suman"),
+      [{ target: "browser", action: { type: "CLICK_TARGET", target: "Suman" } }],
+      {
+        sendBrowserAction: async (a) => {
+          if (a.type === "CLICK_TARGET") {
+            waClicks++;
+            return waClicks === 1 ? { ok: false, detail: "Not visible" } : { ok: true, detail: "Opened Suman" };
+          }
+          if (a.type === "TYPE_INTO" && a.target === "search" && a.text === "Suman") {
+            waSearched = true;
+            return { ok: true, detail: "Typed Suman" };
+          }
+          return { ok: true, detail: "ok" };
+        },
+        observeScreen: async () =>
+          makeObs({
+            page: { origin: "https://web.whatsapp.com", path: "/", title: "WhatsApp", app: "whatsapp" },
+            activeChat: {
+              hasComposeBox: true,
+              composeTextLength: 0,
+              headerTitle: "Suman",
+              hasSearchBox: true,
+              visibleChats: ["Suman"],
+            },
+          }),
+        isCancelled: () => false,
+        onLog: () => {},
+      }
+    );
+    expect(waSearched).toBe(true);
+    expect(waRes.okCount).toBe(1);
+    expect(waRes.state.status).toBe("completed");
+
+    // 3. Fullscreen user-gesture handoff & partial status when step 1 succeeds and step 2 needs gesture
+    let handoffMsg: string | null = null;
+    const partialRes = await runClosedLoopSteps(
+      baseState("play & fullscreen"),
+      [
+        { target: "browser", action: { type: "MEDIA_CONTROL", command: "play" } },
+        { target: "browser", action: { type: "MEDIA_CONTROL", command: "fullscreen" } },
+      ],
+      {
+        sendBrowserAction: async (a) => {
+          if (a.type === "MEDIA_CONTROL" && a.command === "fullscreen") {
+            return { ok: false, verified: false, requiresUserGesture: true, detail: "Tap to Enter Fullscreen" };
+          }
+          return { ok: true, detail: "Playing" };
+        },
+        observeScreen: async () => makeObs(),
+        isCancelled: () => false,
+        onLog: () => {},
+        onFullscreenHandoff: (m) => {
+          handoffMsg = m;
+        },
+      }
+    );
+    expect(handoffMsg).toBe("Tap to Enter Fullscreen");
+    expect(partialRes.okCount).toBe(1);
+    expect(partialRes.failCount).toBe(1);
+    expect(partialRes.state.status).toBe("partial");
+  });
 });

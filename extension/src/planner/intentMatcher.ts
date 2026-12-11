@@ -583,7 +583,23 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
   if (/(?:quality|player\s+settings|video\s+settings)/i.test(c)) {
     return { ok: true, intent: "CLICK_TARGET", actions: [{ type: "MEDIA_CONTROL", command: "settings" }] };
   }
-  if (/^(?:pause|rok\s*do|roko)(?:\s+(?:video|song|music|gaana))?$/i.test(c)) {
+  if (
+    /\b(?:shuru\s+se|start\s+from\s+(?:the\s+)?beginning|from\s+start|restart)\b/i.test(c) &&
+    /\b(?:video|song|gaana|gana|media|chalao|play|karo|kro)\b/i.test(c)
+  ) {
+    return {
+      ok: true,
+      intent: "CLICK_TARGET",
+      actions: [
+        { type: "MEDIA_CONTROL", command: "seek_to", value: 0 },
+        { type: "MEDIA_CONTROL", command: "play" },
+      ],
+    };
+  }
+  if (
+    /^(?:pause|rok\s*do|roko)(?:\s+(?:video|song|music|gaana))?$/i.test(c) ||
+    /^(?:(?:is|this|current)\s+)?(?:video|song|music|gaana)\s+(?:ko\s+)?(?:pause|rok\s*do|roko)(?:\s+(?:karo|kro|kar\s*do))?$/i.test(c)
+  ) {
     return { ok: true, intent: "CLICK_TARGET", actions: [{ type: "MEDIA_CONTROL", command: "pause" }] };
   }
   if (/^(?:close|band\s*(?:kro|karo)?)\s+(?:the\s+)?(?:video|player|miniplayer)$/i.test(c) || /^video\s+band\s*(?:kro|karo)?$/i.test(c)) {
@@ -821,6 +837,16 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
         { type: "TYPE_INTO", target: "message", text: msgText },
         { type: "PRESS", key: "Enter" },
       ],
+    };
+  }
+  if (
+    (m = c.match(/^([a-z0-9 ._+-]{2,30}?)\s+ko\s+(?:msg|message|massege|mgs|sms|text)\s+bhejna\s+(?:hai|h)$/i))
+  ) {
+    return {
+      ok: true,
+      intent: "CLICK_TARGET",
+      actions: [{ type: "CLICK_TARGET", target: cleanVal(m[1]) }],
+      readInfo: true,
     };
   }
   // Focus message box ("go to the message box", "focus message box")
@@ -1259,7 +1285,8 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
   }
   const NON_CLICKABLE_BARE_WORDS = new Set([
     "batao", "bataye", "bataiye", "dikhao", "dekho", "dhoondo", "dhundo",
-    "karo", "kro", "jao", "kholo", "option", "options", "control", "controls",
+    "karo", "kro", "jao", "kholo", "kholna", "discover", "search",
+    "option", "options", "control", "controls",
     "button", "buttons", "page", "website", "current", "video", "message", "msg",
   ]);
   if (!/[?]$/.test(c) && !/^(?:who|what|where|when|why|how|kya|kaise|kaun)\b/i.test(c)) {

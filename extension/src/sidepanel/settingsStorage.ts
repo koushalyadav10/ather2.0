@@ -16,6 +16,52 @@ export interface GeminiSettings {
 export const DEFAULT_GEMINI_MODEL: GeminiModelId = "gemini-3.8-flash";
 const STORAGE_KEY_API = "aethera_gemini_api_key";
 const STORAGE_KEY_MODEL = "aethera_gemini_model";
+const STORAGE_KEY_VOICE_LANG = "aethera_voice_lang";
+const STORAGE_KEY_VOICE_BACKEND = "aethera_voice_backend";
+
+export interface VoicePreferences {
+  voiceLang: "en-IN" | "hi-IN" | "en-US";
+  voiceBackend: "native" | "webspeech";
+}
+
+export async function loadVoicePreferences(): Promise<VoicePreferences> {
+  const validLang = (v: unknown): v is VoicePreferences["voiceLang"] =>
+    v === "en-IN" || v === "hi-IN" || v === "en-US";
+  const validBackend = (v: unknown): v is VoicePreferences["voiceBackend"] =>
+    v === "native" || v === "webspeech";
+
+  if (hasChromeStorage()) {
+    const res = await chrome.storage.local.get([STORAGE_KEY_VOICE_LANG, STORAGE_KEY_VOICE_BACKEND]);
+    return {
+      voiceLang: validLang(res[STORAGE_KEY_VOICE_LANG]) ? res[STORAGE_KEY_VOICE_LANG] : "en-IN",
+      voiceBackend: validBackend(res[STORAGE_KEY_VOICE_BACKEND]) ? res[STORAGE_KEY_VOICE_BACKEND] : "native",
+    };
+  }
+  const l = memoryFallback.get(STORAGE_KEY_VOICE_LANG);
+  const b = memoryFallback.get(STORAGE_KEY_VOICE_BACKEND);
+  return {
+    voiceLang: validLang(l) ? l : "en-IN",
+    voiceBackend: validBackend(b) ? b : "native",
+  };
+}
+
+export async function saveVoicePreferences(prefs: Partial<VoicePreferences>): Promise<VoicePreferences> {
+  const cur = await loadVoicePreferences();
+  const next: VoicePreferences = {
+    voiceLang: prefs.voiceLang ?? cur.voiceLang,
+    voiceBackend: prefs.voiceBackend ?? cur.voiceBackend,
+  };
+  if (hasChromeStorage()) {
+    await chrome.storage.local.set({
+      [STORAGE_KEY_VOICE_LANG]: next.voiceLang,
+      [STORAGE_KEY_VOICE_BACKEND]: next.voiceBackend,
+    });
+  } else {
+    memoryFallback.set(STORAGE_KEY_VOICE_LANG, next.voiceLang);
+    memoryFallback.set(STORAGE_KEY_VOICE_BACKEND, next.voiceBackend);
+  }
+  return next;
+}
 
 const memoryFallback = new Map<string, string>();
 
