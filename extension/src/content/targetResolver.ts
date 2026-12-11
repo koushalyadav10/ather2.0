@@ -99,6 +99,9 @@ function resolveNthResult(
     "a#video-title",
     "#pane-side [role='listitem']",
     "#search a h3",
+    "[role='main'] tr[role='row']",
+    "table tbody tr[role='row']",
+    "[role='main'] [role='listitem']",
     "main a[href]",
     "article a[href]",
   ];

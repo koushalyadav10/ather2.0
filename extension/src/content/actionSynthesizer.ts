@@ -153,10 +153,14 @@ function doPress(key: string): ActionResult {
 }
 function findLiveEditableFallback(target: string): HTMLElement | null {
   const q = target.toLowerCase().trim();
-  const qTokens = q.split(/\s+/).filter((t) => t.length >= 3 && !/^(?:the|box|input|field|bar|results?)$/.test(t));
+  const qSingular = q.replace(/s$/, "");
+  const qTokens = q
+    .split(/\s+/)
+    .filter((t) => t.length >= 3 && !/^(?:the|box|input|field|bar|results?)$/.test(t))
+    .map((t) => t.replace(/s$/, ""));
   const candidates = Array.from(
     document.querySelectorAll<HTMLElement>(
-      'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"]'
+      'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"], [role="textbox"]'
     )
   );
   for (const el of candidates) {
@@ -170,7 +174,7 @@ function findLiveEditableFallback(target: string): HTMLElement | null {
       labelText = lbl?.textContent?.toLowerCase().trim() ?? "";
     }
     const hay = `${labelText} ${placeholder} ${aria} ${name} ${id}`;
-    if (q && hay.includes(q)) return el;
+    if (q && (hay.includes(q) || (qSingular.length >= 3 && hay.includes(qSingular)))) return el;
     if (qTokens.some((tok) => hay.includes(tok))) return el;
   }
   return null;
@@ -178,26 +182,25 @@ function findLiveEditableFallback(target: string): HTMLElement | null {
 
 function doTypeInto(target: string, text: string, clear = false): ActionResult {
   const hit = resolveTarget(target, "input");
-  if (!hit) return { ok: false, detail: `No visible input matching "${target}"` };
+  let el: Element | null = hit ? deepElementFromPoint(hit.x, hit.y) : null;
 
-  let el: Element | null = deepElementFromPoint(hit.x, hit.y);
-  const isEditable = (node: Element | null): node is HTMLInputElement | HTMLTextAreaElement | HTMLElement =>
-    node instanceof HTMLInputElement ||
-    node instanceof HTMLTextAreaElement ||
-    (node instanceof HTMLElement && node.isContentEditable);
-
-  if (!isEditable(el)) {
-    const fallback = findLiveEditableFallback(target) ?? findLiveEditableFallback(hit.label);
+  if (!isEditableElement(el)) {
+    const fallback = findLiveEditableFallback(target) ?? (hit ? findLiveEditableFallback(hit.label) : null);
     if (fallback) {
-      fallback.scrollIntoView({ block: "center", behavior: "instant" });
+      if (typeof fallback.scrollIntoView === "function") {
+        fallback.scrollIntoView({ block: "center", behavior: "instant" });
+      }
       el = fallback;
     }
   }
 
   if (!el || el === document.body) {
-    return { ok: false, detail: `Found "${hit.label}" at (${hit.x}, ${hit.y}). No focusable target to type into` };
+    return hit
+      ? { ok: false, detail: `Found "${hit.label}" at (${hit.x}, ${hit.y}). No focusable target to type into` }
+      : { ok: false, detail: `No visible input matching "${target}"` };
   }
 
+  const hitDesc = hit ? `Found "${hit.label}" at (${hit.x}, ${hit.y})` : `Found "${target}" via live DOM`;
   if (el instanceof HTMLElement) el.focus();
 
   if (clear) {
@@ -213,7 +216,7 @@ function doTypeInto(target: string, text: string, clear = false): ActionResult {
     el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
     return {
       ok: true,
-      detail: `Found "${hit.label}" at (${hit.x}, ${hit.y}). Typed ${text.length} chars into <${el.tagName.toLowerCase()}>`,
+      detail: `${hitDesc}. Typed ${text.length} chars into <${el.tagName.toLowerCase()}>`,
     };
   }
 
@@ -230,7 +233,7 @@ function doTypeInto(target: string, text: string, clear = false): ActionResult {
       return {
         ok: true,
         verified: true,
-        detail: `Found "${hit.label}" at (${hit.x}, ${hit.y}). Cleared contenteditable field`,
+        detail: `${hitDesc}. Cleared contenteditable field`,
       };
     }
     const done = typeof document.execCommand === "function" && document.execCommand("insertText", false, text);
@@ -240,12 +243,12 @@ function doTypeInto(target: string, text: string, clear = false): ActionResult {
     }
     return {
       ok: true,
-      detail: `Found "${hit.label}" at (${hit.x}, ${hit.y}). Typed ${text.length} chars into contenteditable`,
+      detail: `${hitDesc}. Typed ${text.length} chars into contenteditable`,
     };
   }
 
-  const res = doType(text, hit.x, hit.y);
-  return { ok: res.ok, detail: `Found "${hit.label}" at (${hit.x}, ${hit.y}). ${res.detail}` };
+  const res = hit ? doType(text, hit.x, hit.y) : doType(text);
+  return { ok: res.ok, detail: `${hitDesc}. ${res.detail}` };
 }
 
 function doClickTarget(target: string, titleFilter?: string): ActionResult {

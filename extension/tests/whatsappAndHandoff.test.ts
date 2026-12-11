@@ -311,5 +311,15 @@ describe("Part C, D & E: WhatsApp Conversation Mode, 2s Silence & Tab Control", 
       ok: true,
       actions: [{ type: "CLICK_TARGET", target: "Unread" }],
     });
+    expect(planOfflineCommand("click on second mail")).toEqual({
+      ok: true,
+      actions: [{ type: "CLICK_TARGET", target: "__NTH_RESULT__:2" }],
+    });
+
+    // Gmail-style Subject input matched even when normalized to "subjects"
+    document.body.innerHTML = `<input name="subjectbox" placeholder="Subject" />`;
+    const subRes = executeAction({ type: "TYPE_INTO", target: "subjects", text: "I am coming", clear: false });
+    expect(subRes.ok).toBe(true);
+    expect((document.querySelector('input[name="subjectbox"]') as HTMLInputElement).value).toBe("I am coming");
   });
 });

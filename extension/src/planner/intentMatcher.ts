@@ -1289,7 +1289,7 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
   }
   if (
     (m = c.match(
-      /^(?:(?:please|plz)\s+)?(?:(?:click|tap|open|go\s+to|select|play)\s+(?:on\s+)?(?:the\s+)?)?([a-z0-9]+)\s+(?:song|video|result|link|item|track|gaana|gana|message|chat|one)(?:\s+(?:play|chalao|bajao|kholo)(?:\s+(?:karo|kro|kar\s*do))?)?(?:\s+(.+))?$/i
+      /^(?:(?:please|plz)\s+)?(?:(?:click|tap|open|go\s+to|select|play)\s+(?:on\s+)?(?:the\s+)?)?([a-z0-9]+)\s+(?:song|video|result|link|item|track|gaana|gana|message|chat|mail|email|thread|row|one)(?:\s+(?:play|chalao|bajao|kholo)(?:\s+(?:karo|kro|kar\s*do))?)?(?:\s+(.+))?$/i
     )) ||
     (m = c.match(/^(?:(?:please|plz)\s+)?(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th)$/i))
   ) {
