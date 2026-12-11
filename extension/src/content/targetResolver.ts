@@ -173,6 +173,26 @@ function resolveLiveDynamicClickable(
       }
     }
     if (exactMatches.length > 1) {
+      // In WhatsApp Web search results, the same contact name can appear once under "Chats"
+      // and again lower down under "Messages". Prefer the top-most match when a "Messages"
+      // section divider sits above the later match.
+      const sortedExact = [...exactMatches].sort((a, b) => a.top - b.top);
+      const paneSide = document.getElementById("pane-side");
+      const msgHeader = paneSide
+        ? Array.from(paneSide.querySelectorAll<HTMLElement>("div, span")).find(
+            (el) => el.childElementCount === 0 && /^messages$/i.test((el.textContent || "").trim())
+          )
+        : null;
+      const msgHeaderTop = msgHeader ? msgHeader.getBoundingClientRect().top : Infinity;
+      const topChats = sortedExact.filter((m) => m.top < msgHeaderTop);
+      if (msgHeader && topChats.length === 1) {
+        const pickedChat = topChats[0];
+        if (typeof pickedChat.el.scrollIntoView === "function") {
+          pickedChat.el.scrollIntoView({ block: "center", behavior: "instant" });
+        }
+        const r = pickedChat.el.getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), label: pickedChat.label };
+      }
       return {
         x: 0,
         y: 0,

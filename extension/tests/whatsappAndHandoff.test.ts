@@ -237,4 +237,44 @@ describe("Part C, D & E: WhatsApp Conversation Mode, 2s Silence & Tab Control", 
       actions: [{ type: "TYPE_INTO", target: "message", text: "", clear: true }],
     });
   });
+
+  it("handles 'open Suman message', 'cut the search one', 'send a message type hello', and non-editable focus recovery", () => {
+    expect(planOfflineCommand("open Suman message")).toEqual({
+      ok: true,
+      actions: [{ type: "CLICK_TARGET", target: "Suman" }],
+    });
+    expect(planOfflineCommand("cut the search one")).toEqual({
+      ok: true,
+      actions: [{ type: "TYPE_INTO", target: "search", text: "", clear: true }],
+    });
+    expect(planOfflineCommand("click on cut button which is on search bar")).toEqual({
+      ok: true,
+      actions: [{ type: "TYPE_INTO", target: "search", text: "", clear: true }],
+    });
+    expect(planOfflineCommand("send a message type hello")).toEqual({
+      ok: true,
+      actions: [
+        { type: "TYPE", text: "hello" },
+        { type: "CLICK_TARGET", target: "send" },
+      ],
+    });
+    expect(planOfflineCommand("send a message")).toEqual({
+      ok: true,
+      actions: [{ type: "CLICK_TARGET", target: "Type a message" }],
+    });
+    expect(planOfflineCommand("click on message icon where 96 is written")).toEqual({
+      ok: true,
+      actions: [{ type: "CLICK_TARGET", target: "Unread" }],
+    });
+
+    // Simulate a non-editable <div> having focus when user runs TYPE
+    document.body.innerHTML = `
+      <div id="wrapper" tabindex="0">chat row</div>
+      <footer><div id="composer" role="textbox" contenteditable="true" aria-label="Type a message"></div></footer>
+    `;
+    (document.getElementById("wrapper") as HTMLElement).focus();
+    const res = executeAction({ type: "TYPE", text: "hello" });
+    expect(res.ok).toBe(true);
+    expect(document.getElementById("composer")?.textContent).toBe("hello");
+  });
 });

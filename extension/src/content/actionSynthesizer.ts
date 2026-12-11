@@ -62,13 +62,29 @@ function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: strin
   else el.value = value;
 }
 
+function isContentEditableEl(el: Element | null): el is HTMLElement {
+  return (
+    el instanceof HTMLElement &&
+    (el.isContentEditable || el.getAttribute("contenteditable") === "true" || el.getAttribute("contenteditable") === "")
+  );
+}
+
+function isEditableElement(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement | HTMLElement {
+  if (!el) return false;
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return true;
+  return isContentEditableEl(el);
+}
+
 function doType(text: string, x?: number, y?: number): ActionResult {
   let el: Element | null =
     typeof x === "number" && typeof y === "number" ? deepElementFromPoint(x, y) : deepActiveElement();
 
-  if (!el || el === document.body) {
-    // Auto-focus visible contenteditable textbox (e.g. WhatsApp/ChatGPT) or text input if nothing is focused
+  if (!isEditableElement(el)) {
+    // Auto-focus active chat composer (e.g. WhatsApp/ChatGPT) or visible text input if focus is on a non-editable wrapper <div>
     el =
+      document.querySelector<HTMLElement>(
+        'footer [role="textbox"][contenteditable="true"], footer [contenteditable="true"], [data-testid="conversation-compose-box-input"], [aria-label*="Type a message" i]'
+      ) ??
       document.querySelector<HTMLElement>('[role="textbox"][contenteditable="true"], [contenteditable="true"]') ??
       document.querySelector<HTMLElement>('textarea, input[type="text"], input:not([type])');
   }
@@ -83,7 +99,19 @@ function doType(text: string, x?: number, y?: number): ActionResult {
     return { ok: true, detail: `Typed ${text.length} chars into <${el.tagName.toLowerCase()}>` };
   }
 
-  if (el instanceof HTMLElement && el.isContentEditable) {
+  if (isContentEditableEl(el)) {
+    try {
+      const sel = window.getSelection();
+      if (sel) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    } catch {
+      // Ignore selection error in restricted contexts
+    }
     const done = typeof document.execCommand === "function" && document.execCommand("insertText", false, text);
     if (!done) {
       el.textContent = (el.textContent ?? "") + text;
@@ -184,7 +212,7 @@ function doTypeInto(target: string, text: string, clear = false): ActionResult {
     };
   }
 
-  if (el instanceof HTMLElement && el.isContentEditable) {
+  if (isContentEditableEl(el)) {
     if (clear) {
       if (typeof document.execCommand === "function") {
         document.execCommand("selectAll", false);
@@ -486,6 +514,7 @@ function doMediaControl(
     }
     case "theater":
     case "exit_theater": {
+      document.getElementById("aethera-fullscreen-handoff")?.remove();
       const wantTheater = command === "theater";
       const isTheater = () =>
         Boolean(document.querySelector(".html5-video-player.ytp-big-mode")) ||
@@ -498,12 +527,28 @@ function doMediaControl(
         };
       }
       const theaterBtn = document.querySelector<HTMLElement>(
-        ".ytp-size-button, button[aria-label*='Theater' i], button[aria-label*='Theatre' i], button[aria-label*='Cinema' i]"
+        ".ytp-size-button, [data-tooltip-target-id='ytp-size-button'], button[aria-label*='Theater' i], button[aria-label*='Theatre' i], button[aria-label*='Cinema' i], button[title*='Theater' i], button[title*='Theatre' i]"
       );
-      if (!theaterBtn || theaterBtn.getBoundingClientRect().width <= 0) {
-        return { ok: false, verified: false, detail: "Theater mode control not found on this player" };
+      if (theaterBtn) {
+        theaterBtn.click();
       }
-      theaterBtn.click();
+      if (isTheater() !== wantTheater) {
+        const player = document.querySelector<HTMLElement>(".html5-video-player, ytd-watch-flexy");
+        if (player) {
+          player.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "t",
+              code: "KeyT",
+              keyCode: 84,
+              which: 84,
+              bubbles: true,
+              cancelable: true,
+            })
+          );
+        } else if (!theaterBtn) {
+          return { ok: false, verified: false, detail: "Theater mode control not found on this player" };
+        }
+      }
       const verified = isTheater() === wantTheater;
       return {
         ok: verified,
@@ -633,7 +678,9 @@ function doMediaControl(
       const qualityItem = menuItems.find((el) => /quality/i.test(el.textContent || ""));
       if (!qualityItem) return { ok: false, verified: false, detail: "Quality menu item not found in player settings" };
       qualityItem.click();
-      const qOptions = Array.from(document.querySelectorAll<HTMLElement>(".ytp-quality-menu .ytp-menuitem"))
+      const qOptions = Array.from(
+        document.querySelectorAll<HTMLElement>(".ytp-quality-menu .ytp-menuitem, .ytp-panel-menu .ytp-menuitem")
+      )
         .map((el) => {
           const txt = (el.textContent || "").trim();
           const m = txt.match(/(\d{3,4})p/i);

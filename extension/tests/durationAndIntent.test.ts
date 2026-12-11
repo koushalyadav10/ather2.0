@@ -181,4 +181,35 @@ describe("F. Execution & Actual State Verification", () => {
     expect(fsRes.ok).toBe(false);
     expect(fsRes.verified).toBe(false);
   });
+
+  it("handles ASR speed '21.5', 'play in 1.5 x', quality '2 720P', and hidden theater button", () => {
+    for (const cmd of ["change the speed 21.5 x", "change the speed 21.5", "play in 1.5 x", "play the song in 1.5x"]) {
+      const m = planOfflineCommand(cmd);
+      expect(m.ok).toBe(true);
+      if (m.ok) {
+        expect(m.actions[0]).toEqual({ type: "MEDIA_CONTROL", command: "set_speed", value: 1.5 });
+      }
+    }
+
+    const q = planOfflineCommand("change the quality 2 720P");
+    expect(q.ok).toBe(true);
+    if (q.ok) {
+      expect(q.actions[0]).toEqual({ type: "MEDIA_CONTROL", command: "set_quality", value: "720p" });
+    }
+
+    document.body.innerHTML = `
+      <ytd-watch-flexy>
+        <div class="html5-video-player">
+          <video width="320" height="180"></video>
+          <button class="ytp-size-button" aria-label="Theater mode (t)"></button>
+        </div>
+      </ytd-watch-flexy>
+    `;
+    const flexy = document.querySelector("ytd-watch-flexy")!;
+    const btn = document.querySelector(".ytp-size-button")!;
+    btn.addEventListener("click", () => flexy.setAttribute("theater", ""));
+    const thRes = executeAction({ type: "MEDIA_CONTROL", command: "theater" });
+    expect(thRes.ok).toBe(true);
+    expect(thRes.verified).toBe(true);
+  });
 });

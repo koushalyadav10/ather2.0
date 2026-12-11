@@ -101,7 +101,7 @@ export function splitCompoundCommand(text: string): string[] {
 
   const splitImplicitFields = (seg: string): string[] => {
     if (
-      /^(?:please\s+)?(?:remove|clear|erase|hatao)\b/i.test(seg) ||
+      /^(?:please\s+)?(?:remove|clear|erase|cut|cancel|reset|hatao)\b/i.test(seg) ||
       /\bsearch(?:\s+(?:kro|karo|kar\s*do))?$/i.test(seg) ||
       /^(?:close|band)\s+(?:the\s+)?(?:search\s+)?(?:box|drawer|popup|dropdown|menu|panel|modal)\b/i.test(seg)
     ) {
@@ -438,8 +438,21 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
   if (/download\s+option.*\buse\b|\buse\b.*download/i.test(c)) {
     return { ok: true, intent: "CLICK_TARGET", actions: [{ type: "CLICK_TARGET", target: "download" }] };
   }
-  if ((m = c.match(/(?:speed|playback).*?\b(\d+(?:\.\d+)?)\s*x?\b/i)) && !/normal/i.test(c)) {
-    const rate = parseFloat(m[1]);
+  if (
+    ((m = c.match(/(?:speed|playback).*?\b(\d+(?:\.\d+)?)\s*x?\b/i)) ||
+      (m = c.match(/(?:^|\b)(?:play(?:\s+(?:the\s+)?(?:song|video|this))?\s+(?:in|at|on)|at|in)\s+(\d+(?:\.\d+)?)\s*x\b/i)) ||
+      (m = c.match(/^(?:play\s+)?(\d+(?:\.\d+)?)\s*x$/i))) &&
+    !/normal/i.test(c)
+  ) {
+    const rawNum = m[1];
+    let rate = parseFloat(rawNum);
+    // Indian-English Web Speech often transcribes "to" as "2", fusing "to 1.5" -> "21.5"
+    if (rate > 4 && /^2(?:\d\.\d+|[0-4](?:\.\d+)?)$/.test(rawNum)) {
+      const stripped = parseFloat(rawNum.slice(1));
+      if (stripped >= 0.25 && stripped <= 4) {
+        rate = stripped;
+      }
+    }
     if (rate >= 0.25 && rate <= 4) {
       return {
         ok: true,
@@ -534,7 +547,7 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
   if (/(?:captions|subtitles|\bcc\b)/i.test(c)) {
     return { ok: true, intent: "CLICK_TARGET", actions: [{ type: "MEDIA_CONTROL", command: "captions" }] };
   }
-  if ((m = c.match(/quality\s+(?:ko\s+)?(?:set\s+(?:to\s+)?)?(\d{3,4})p?/i))) {
+  if ((m = c.match(/quality\s+(?:ko\s+)?(?:(?:set\s+)?(?:to|2|at|par|pe)\s+)?(\d{3,4})\s*p?\b/i))) {
     const qVal = `${m[1]}p`;
     return {
       ok: true,
@@ -757,6 +770,20 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
 
   // 4b) Clear / Remove / Cut / Cancel field or search result without confirmation
   if (
+    /^(?:please\s+)?(?:cut|clear|close|cancel|reset|remove|hatao)\s+(?:the\s+)?search(?:\s+(?:one|bar|box|input|field|query|text|result|results))?$/i.test(
+      c
+    ) ||
+    /^(?:please\s+)?(?:click|tap|press)\s+(?:on\s+)?(?:the\s+)?(?:cut|clear|cross|close|x)\s+(?:button|icon)(?:\s+(?:which\s+is\s+)?(?:on|in)\s+(?:the\s+)?search(?:\s+bar)?)?$/i.test(
+      c
+    )
+  ) {
+    return {
+      ok: true,
+      intent: "FORM_FILL",
+      actions: [{ type: "TYPE_INTO", target: "search", text: "", clear: true }],
+    };
+  }
+  if (
     /^(?:please\s+)?(?:remove|clear|erase|delete|cut|cancel|hatao)\s+(?:what\s+(?:you|i)\s+(?:have\s+)?typed(?:\s+please\s+cut)?|that|it|last\s+(?:text|message|input)|(?:the\s+)?results?(?:\s+which\s+you\s+have\s+got)?)$/i.test(
       c
     ) ||
@@ -891,10 +918,13 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
       ],
     };
   }
-  // 5c) Active chat quick send ("send hello message", "send mujhe nahin pata", "सेंड हेलो मैसेज")
+  // 5c) Active chat quick send ("send hello message", "send a message type hello", "send mujhe nahin pata", "सेंड हेलो मैसेज")
+  if (/^(?:send|bhejo|सेंड)\s+(?:a\s+)?(?:message|msg|मैसेज)$/i.test(c)) {
+    return { ok: true, intent: "CLICK_TARGET", actions: [{ type: "CLICK_TARGET", target: "Type a message" }] };
+  }
   if (
     (m = c.match(/^(?:send|bhejo|सेंड)\s+(.+?)\s+(?:message|msg|मैसेज)$/i)) ||
-    (m = c.match(/^(?:send|bhejo|सेंड)\s+(?:a\s+)?(?:message|msg|मैसेज)\s+(.+)$/i))
+    (m = c.match(/^(?:send|bhejo|सेंड)\s+(?:a\s+)?(?:message|msg|मैसेज)\s+(?:(?:type|write|likho|लिखो)\s+)?(.+)$/i))
   ) {
     return {
       ok: true,
@@ -1245,6 +1275,15 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
     if (rawTitle) {
       return { ok: true, intent: "CLICK_TARGET", actions: [{ type: "CLICK_TARGET", target: rawTitle }] };
     }
+  }
+  if (
+    (m = c.match(/^(?:(?:click|tap|open|go\s+to)\s+(?:on\s+)?(?:the\s+)?)?([a-z0-9 ._+-]{2,30}?)\s+(?:message|messages|msg|chat)$/i)) &&
+    !/^(?:a|the|complete|new|recent|last|unread|send|type|open|all)$/i.test(m[1].trim())
+  ) {
+    return { ok: true, intent: "CLICK_TARGET", actions: [{ type: "CLICK_TARGET", target: cleanField(m[1]) }] };
+  }
+  if (/^(?:click|tap)\s+(?:on\s+)?(?:the\s+)?message\s+icon(?:\s+where\s+\d+\s+is\s+written)?$/i.test(c)) {
+    return { ok: true, intent: "CLICK_TARGET", actions: [{ type: "CLICK_TARGET", target: "Unread" }] };
   }
   if (
     (m = c.match(
