@@ -276,5 +276,40 @@ describe("Part C, D & E: WhatsApp Conversation Mode, 2s Silence & Tab Control", 
     const res = executeAction({ type: "TYPE", text: "hello" });
     expect(res.ok).toBe(true);
     expect(document.getElementById("composer")?.textContent).toBe("hello");
+
+    expect(planOfflineCommand("remove search box")).toEqual({
+      ok: true,
+      actions: [{ type: "TYPE_INTO", target: "search", text: "", clear: true }],
+    });
+    expect(planOfflineCommand("remove search Suman")).toEqual({
+      ok: true,
+      actions: [{ type: "TYPE_INTO", target: "search", text: "", clear: true }],
+    });
+    expect(planOfflineCommand("select first message")).toEqual({
+      ok: true,
+      actions: [{ type: "CLICK_TARGET", target: "__NTH_RESULT__:1" }],
+    });
+    expect(planOfflineCommand("click first message")).toEqual({
+      ok: true,
+      actions: [{ type: "CLICK_TARGET", target: "__NTH_RESULT__:1" }],
+    });
+    expect(planOfflineCommand("go back again")).toEqual({
+      ok: true,
+      actions: [{ type: "HISTORY_BACK" }],
+    });
+    expect(planOfflineCommand("cut this page")).toEqual({
+      ok: true,
+      actions: [{ type: "TAB_CLOSE" }],
+      requiresConfirmation: true,
+      approvalReasons: ["Closing the current tab may discard unsaved work"],
+    });
+    expect(planOfflineCommand("click on message box")).toEqual({
+      ok: true,
+      actions: [{ type: "CLICK_TARGET", target: "Type a message" }],
+    });
+    expect(planOfflineCommand("click on unread message")).toEqual({
+      ok: true,
+      actions: [{ type: "CLICK_TARGET", target: "Unread" }],
+    });
   });
 });

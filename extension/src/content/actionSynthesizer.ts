@@ -153,6 +153,7 @@ function doPress(key: string): ActionResult {
 }
 function findLiveEditableFallback(target: string): HTMLElement | null {
   const q = target.toLowerCase().trim();
+  const qTokens = q.split(/\s+/).filter((t) => t.length >= 3 && !/^(?:the|box|input|field|bar|results?)$/.test(t));
   const candidates = Array.from(
     document.querySelectorAll<HTMLElement>(
       'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"]'
@@ -170,6 +171,7 @@ function findLiveEditableFallback(target: string): HTMLElement | null {
     }
     const hay = `${labelText} ${placeholder} ${aria} ${name} ${id}`;
     if (q && hay.includes(q)) return el;
+    if (qTokens.some((tok) => hay.includes(tok))) return el;
   }
   return null;
 }
@@ -185,7 +187,7 @@ function doTypeInto(target: string, text: string, clear = false): ActionResult {
     (node instanceof HTMLElement && node.isContentEditable);
 
   if (!isEditable(el)) {
-    const fallback = findLiveEditableFallback(hit.label || target);
+    const fallback = findLiveEditableFallback(target) ?? findLiveEditableFallback(hit.label);
     if (fallback) {
       fallback.scrollIntoView({ block: "center", behavior: "instant" });
       el = fallback;

@@ -340,9 +340,26 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
     }
     if (msg.type === "RUN_ACTION") {
       executeBrowserLevelAction(msg.action)
-        .then((browserRes) => {
+        .then(async (browserRes) => {
           if (browserRes !== null) return browserRes;
-          return routeToActiveTab({ type: "EXECUTE_ACTION", action: msg.action });
+          const res = await routeToActiveTab({ type: "EXECUTE_ACTION", action: msg.action });
+          if (
+            res &&
+            !res.ok &&
+            typeof res.detail === "string" &&
+            res.detail.startsWith("Cannot automate restricted page:") &&
+            msg.action?.type === "TYPE_INTO" &&
+            msg.action.target === "search" &&
+            msg.action.text.trim()
+          ) {
+            const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+            if (activeTab?.id !== undefined) {
+              const url = `https://www.google.com/search?q=${encodeURIComponent(msg.action.text.trim())}`;
+              await chrome.tabs.update(activeTab.id, { url });
+              return { ok: true, detail: `Searched Google for "${msg.action.text.trim()}"` };
+            }
+          }
+          return res;
         })
         .then(sendResponse);
       return true;

@@ -785,7 +785,7 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
 
   // 4b) Clear / Remove / Cut / Cancel field or search result without confirmation
   if (
-    /^(?:please\s+)?(?:cut|clear|close|cancel|reset|remove|hatao)\s+(?:the\s+)?search(?:\s+(?:one|bar|box|input|field|query|text|result|results))?$/i.test(
+    /^(?:please\s+)?(?:cut|clear|close|cancel|reset|remove|hatao)\s+(?:the\s+)?search(?:\s+.+)?$/i.test(
       c
     ) ||
     /^(?:please\s+)?(?:click|tap|press)\s+(?:on\s+)?(?:the\s+)?(?:cut|clear|cross|close|x)\s+(?:button|icon)(?:\s+(?:which\s+is\s+)?(?:on|in)\s+(?:the\s+)?search(?:\s+bar)?)?$/i.test(
@@ -827,6 +827,14 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
   }
 
   // 4c) Dismiss / Close / Cut open dropdown, suggestion box, drawer, popup, or modal
+  if (
+    /^(?:please\s+)?(?:go\s+back\s+again|(?:go\s+back|cut)\s+[a-z0-9 ._+-]{2,30}\s+(?:message|chat))$/i.test(c)
+  ) {
+    return { ok: true, intent: "HISTORY_BACK", actions: [{ type: "HISTORY_BACK" }] };
+  }
+  if (/^(?:please\s+)?(?:cut|close)\s+(?:this|the|current)\s+(?:page|tab)$/i.test(c)) {
+    return { ok: true, intent: "TAB_CLOSE", actions: [{ type: "TAB_CLOSE" }] };
+  }
   if (
     /(?:box|dropdown|drawer|popup|suggestions?|modal)\b.*?(?:cut|close|band|hatao|dismiss|clear)\b/i.test(c) ||
     /^(?:please\s+)?(?:close|cut|band|hatao|dismiss)\s+(?:the\s+|this\s+|ye\s+|yeh\s+)?(?:box|dropdown|drawer|popup|suggestions?|modal)\b/i.test(
@@ -902,11 +910,18 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
     };
   }
   // Focus message box ("go to the message box", "focus message box")
-  if (/^(?:go\s+to|focus|click(?:\s+on)?)\s+(?:the\s+)?message\s+box$/i.test(c)) {
+  if (/^(?:go\s+to|focus)\s+(?:the\s+)?message\s+box$/i.test(c)) {
     return {
       ok: true,
       intent: "FORM_FILL",
       actions: [{ type: "TYPE_INTO", target: "message", text: "" }],
+    };
+  }
+  if (/^click(?:\s+on)?\s+(?:the\s+)?message\s+box$/i.test(c)) {
+    return {
+      ok: true,
+      intent: "CLICK_TARGET",
+      actions: [{ type: "CLICK_TARGET", target: "Type a message" }],
     };
   }
   // Open Nth visible chat/result ("message first one", "open first one")
@@ -1274,7 +1289,7 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
   }
   if (
     (m = c.match(
-      /^(?:(?:please|plz)\s+)?(?:(?:click|tap|open|go\s+to|select|play)\s+(?:on\s+)?(?:the\s+)?)?([a-z0-9]+)\s+(?:song|video|result|link|item|track|gaana|gana|one)(?:\s+(?:play|chalao|bajao|kholo)(?:\s+(?:karo|kro|kar\s*do))?)?(?:\s+(.+))?$/i
+      /^(?:(?:please|plz)\s+)?(?:(?:click|tap|open|go\s+to|select|play)\s+(?:on\s+)?(?:the\s+)?)?([a-z0-9]+)\s+(?:song|video|result|link|item|track|gaana|gana|message|chat|one)(?:\s+(?:play|chalao|bajao|kholo)(?:\s+(?:karo|kro|kar\s*do))?)?(?:\s+(.+))?$/i
     )) ||
     (m = c.match(/^(?:(?:please|plz)\s+)?(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th)$/i))
   ) {
@@ -1301,9 +1316,14 @@ export function matchSingleIntent(raw: string): MatchedClauseResult | null {
       return { ok: true, intent: "CLICK_TARGET", actions: [{ type: "CLICK_TARGET", target: rawTitle }] };
     }
   }
+  if (/^(?:click|tap)\s+(?:on\s+)?(?:the\s+)?unread(?:\s+message)?$/i.test(c)) {
+    return { ok: true, intent: "CLICK_TARGET", actions: [{ type: "CLICK_TARGET", target: "Unread" }] };
+  }
   if (
     (m = c.match(/^(?:(?:click|tap|open|go\s+to)\s+(?:on\s+)?(?:the\s+)?)?([a-z0-9 ._+-]{2,30}?)\s+(?:message|messages|msg|chat)$/i)) &&
-    !/^(?:a|the|complete|new|recent|last|unread|send|type|open|all)$/i.test(m[1].trim())
+    !/^(?:a|the|complete|new|recent|last|unread|send|type|open|all|first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|select|click)$/i.test(
+      m[1].trim()
+    )
   ) {
     return { ok: true, intent: "CLICK_TARGET", actions: [{ type: "CLICK_TARGET", target: cleanField(m[1]) }] };
   }
